@@ -1,4 +1,5 @@
 from __future__ import annotations
+from backend.cwe20_event_validation import validate_calendar_event
 
 
 from datetime import datetime, timedelta, timezone
@@ -586,6 +587,7 @@ def get_event(event_id: str, session: Session = Depends(get_session)):
     return get_event_or_404(event_id, session)
 
 
+
 # ============================================================
 # CREATE A NEW EVENT
 # ============================================================
@@ -595,11 +597,16 @@ def get_event(event_id: str, session: Session = Depends(get_session)):
     response_model=Event,
     status_code=status.HTTP_201_CREATED,
 )
-
 def create_event(
     event_data: EventInput,
     session: Session = Depends(get_session),
 ):
+    # CWE-20: Improper Input Validation
+    validate_calendar_event(
+        event_data.title,
+        event_data.description,
+    )
+
     validate_event_times(event_data.start, event_data.end)
 
     new_event = EventRecord(**database_values(event_data))
@@ -609,6 +616,7 @@ def create_event(
     session.refresh(new_event)
 
     return new_event
+
 
 
 # ============================================================
