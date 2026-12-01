@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App.jsx';
+import AccountGate from '../../src/context/AuthContext.jsx';
 
 vi.mock('@fullcalendar/react', () => ({
   default: ({ events = [], dateClick, eventClick }) => (
@@ -124,7 +125,7 @@ describe('StudySync calendar', () => {
     render(<App />);
     await waitForInitialLoad();
 
-    expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:8000/api/events');
+    expect(fetch).toHaveBeenCalledWith('/api/events', expect.objectContaining({ credentials: 'include' }));
     fireEvent.click(screen.getByRole('button', { name: /add event/i }));
     expect(screen.getByRole('heading', { name: 'Add New Event' })).toBeInTheDocument();
 
@@ -154,7 +155,7 @@ describe('StudySync calendar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Event' }));
 
     expect(await screen.findByRole('button', { name: 'Biology review' })).toBeInTheDocument();
-    expect(fetch.mock.calls[1][0]).toBe('http://127.0.0.1:8000/api/events');
+    expect(fetch.mock.calls[1][0]).toBe('/api/events');
     expect(fetch.mock.calls[1][1].method).toBe('POST');
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
       title: 'Biology review',
@@ -219,17 +220,42 @@ describe('StudySync calendar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     expect(await screen.findByRole('button', { name: 'Updated study session' })).toBeInTheDocument();
-    expect(fetch.mock.calls[1][0]).toBe('http://127.0.0.1:8000/api/events/server-event-1');
+    expect(fetch.mock.calls[1][0]).toBe('/api/events/server-event-1');
     expect(fetch.mock.calls[1][1].method).toBe('PUT');
 
     fireEvent.click(screen.getByRole('button', { name: 'Updated study session' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(window.confirm).toHaveBeenCalled();
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
-    expect(fetch.mock.calls[2][0]).toBe('http://127.0.0.1:8000/api/events/server-event-1');
+    expect(fetch.mock.calls[2][0]).toBe('/api/events/server-event-1');
     expect(fetch.mock.calls[2][1].method).toBe('DELETE');
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Updated study session' })).not.toBeInTheDocument();
     });
   });
+});
+
+it('opens the calendar only after signing in, then returns to sign-in on logout', async () => {
+  fetch
+    .mockResolvedValueOnce(jsonResponse({ detail: 'Sign in to continue.' }, 401))
+    .mockResolvedValueOnce(jsonResponse({ id: 'account-1', name: 'Alex', email: 'alex@example.com' }))
+    .mockResolvedValueOnce(jsonResponse({ events: [] }))
+    .mockResolvedValueOnce(jsonResponse(null, 204));
+  render(<AccountGate />);
+
+  const signIn = await screen.findByRole('button', { name: 'Sign in' });
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'alex@example.com' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'example test password' } });
+  fireEvent.click(signIn);
+
+  const logout = await screen.findByRole('button', { name: 'Sign out' });
+  expect(fetch.mock.calls[1]).toEqual(['/api/auth/login', expect.objectContaining({
+    method: 'POST',
+    credentials: 'include',
+    headers: expect.objectContaining({ 'X-StudySync-Request': '1' }),
+  })]);
+  fireEvent.click(logout);
+  expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+  expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
 });

@@ -1,7 +1,7 @@
 
 import { useEffect, useState } from 'react';
 import GroupScheduler from './GroupScheduler.jsx';
-import { localCalendarEvents, GROUP_STORAGE_KEY, GROUP_SCHEDULE_CHANGED } from './groupStorage.js';
+import { localCalendarEvents, groupStorageKey, GROUP_SCHEDULE_CHANGED } from './groupStorage.js';
 
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
@@ -180,14 +180,14 @@ const styles = {
   },
 };
 
-function CalendarPage() {
+function CalendarPage({ accountId }) {
   const [events, setEvents] = useState([]);
   const [courses, setCourses] = useState([]);
-  const [localEvents, setLocalEvents] = useState(localCalendarEvents);
+  const [localEvents, setLocalEvents] = useState(() => localCalendarEvents(accountId));
   useEffect(() => {
-    const update = () => setLocalEvents(localCalendarEvents());
+    const update = () => setLocalEvents(localCalendarEvents(accountId));
     const onStorage = (event) => {
-      if (event.key === GROUP_STORAGE_KEY || event.key === null) update();
+      if (event.key === groupStorageKey(accountId) || event.key === null) update();
     };
     window.addEventListener('storage', onStorage);
     window.addEventListener(GROUP_SCHEDULE_CHANGED, update);
@@ -195,7 +195,7 @@ function CalendarPage() {
       window.removeEventListener('storage', onStorage);
       window.removeEventListener(GROUP_SCHEDULE_CHANGED, update);
     };
-  }, []);
+  }, [accountId]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -204,7 +204,8 @@ function CalendarPage() {
   const [editingId, setEditingId] = useState(null);
 
   const [showCanvasForm, setShowCanvasForm] = useState(false); //For canvas key form
-  var canvas_api_key;
+  const [canvasImporting, setCanvasImporting] = useState(false);
+  const [calendarVersion, setCalendarVersion] = useState(0);
 
   const [form, setForm] = useState({
     title: '',
@@ -261,19 +262,24 @@ function CalendarPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [calendarVersion]);
 
   //Try to pull events from the specified Canvas key.
-  function canvasPulled(e) {
+  async function canvasPulled(event) {
     event.preventDefault();
-
-    const form = e.target;
-    const formData = new FormData(form);
-
-    canvas_api_key = formData.get("key");
-
-    console.log(pullCanvas( canvas_api_key ));
-    setShowCanvasForm(false);
+    const form = event.currentTarget;
+    const apiKey = new FormData(form).get('key');
+    form.reset();
+    setCanvasImporting(true);
+    try {
+      await pullCanvas(apiKey);
+      setShowCanvasForm(false);
+      setCalendarVersion((version) => version + 1);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCanvasImporting(false);
+    }
   }
 
   //Main widget for Canvas API key
@@ -282,9 +288,9 @@ function CalendarPage() {
     <div>
     <form onSubmit={canvasPulled} >
     <h2 htmlFor="keybar">API Key</h2>
-    <input id = "keybar" name = "key"/>
+    <input id="keybar" name="key" type="password" autoComplete="off" required />
 
-    <button type = "submit"> Pull </button>
+    <button type="submit" disabled={canvasImporting}>Pull</button>
     <button type = "button" onClick={ ()=>setShowCanvasForm(false) } > Cancel </button>
 
     </form> </div>);
@@ -838,7 +844,7 @@ function CalendarPage() {
   );
 }
 
-function App() {
+function App({ account, onSignOut, signingOut, accountError } = {}) {
   const readPage = () => window.location.hash === '#group-scheduling' ? 'groups' : 'calendar';
   const [page, setPage] = useState(readPage);
 
@@ -857,12 +863,19 @@ function App() {
       <header>
         <h1>📅 StudySync</h1>
         <p>Team Calendar &amp; Event Management</p>
+        {account && (
+          <p>
+            Signed in as {account.name}{' '}
+            <button type="button" onClick={onSignOut} disabled={signingOut}>Sign out</button>
+          </p>
+        )}
+        {accountError && <p role="alert">{accountError}</p>}
         <nav className="app-navigation" aria-label="Main navigation">
           <a href="#calendar" aria-current={page === 'calendar' ? 'page' : undefined}>Calendar</a>
           <a href="#group-scheduling" aria-current={page === 'groups' ? 'page' : undefined}>Group scheduling</a>
         </nav>
       </header>
-      {page === 'groups' ? <GroupScheduler /> : <CalendarPage />}
+      {page === 'groups' ? <GroupScheduler accountId={account?.id} /> : <CalendarPage accountId={account?.id} />}
     </main>
   );
 }

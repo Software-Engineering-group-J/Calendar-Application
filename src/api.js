@@ -1,92 +1,67 @@
+const API_URL = import.meta.env.VITE_API_URL ?? '';
+export const SESSION_EXPIRED = 'studysync-session-expired';
 
-const API_URL = import.meta.env.VITE_API_URL ?? (
-  import.meta.env.DEV ? 'http://127.0.0.1:8000' : ''
-);
+async function request(path, { method = 'GET', data, accountRequired = true } = {}) {
+  const headers = {};
+  if (method !== 'GET') headers['X-StudySync-Request'] = '1';
+  if (data !== undefined) headers['Content-Type'] = 'application/json';
 
-// ==========================================
-// GET ALL EVENTS
-// ==========================================
-export async function getEvents() {
-  const response = await fetch(`${API_URL}/api/events`);
+  const response = await fetch(`${API_URL}/api/${path}`, {
+    method,
+    credentials: 'include',
+    headers,
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
 
-  if (!response.ok) {
-    throw new Error(`Failed to load events: ${response.status}`);
+  if (response.status === 401 && accountRequired) {
+    window.dispatchEvent(new Event(SESSION_EXPIRED));
   }
+  if (response.status === 204) return null;
 
-  const data = await response.json();
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || payload === null) {
+    const error = new Error(typeof payload?.detail === 'string'
+      ? payload.detail : `StudySync request failed (${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  return payload;
+}
 
+export async function getAccount() {
+  try {
+    return await request('auth/me', { accountRequired: false });
+  } catch (err) {
+    if (err.status === 401) return null;
+    throw err;
+  }
+}
+
+export function authenticate(mode, credentials) {
+  return request(`auth/${mode}`, { method: 'POST', data: credentials, accountRequired: false });
+}
+
+export function signOut() {
+  return request('auth/logout', { method: 'POST', accountRequired: false });
+}
+
+export async function getEvents() {
+  const data = await request('events');
   return data.events ?? [];
 }
 
-// ==========================================
-// CREATE A NEW EVENT
-// ==========================================
-export async function createEvent(event) {
-  const response = await fetch(`${API_URL}/api/events`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(event),
-  });
-
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Failed to create event: ${error}`);
-  }
-
-  return await response.json();
+export function createEvent(event) {
+  return request('events', { method: 'POST', data: event });
 }
 
-// ==========================================
-// UPDATE AN EXISTING EVENT
-// ==========================================
-export async function updateEvent(id, event) {
-  const response = await fetch(`${API_URL}/api/events/${id}`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(event),
-  });
-
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Failed to update event: ${error}`);
-  }
-
-  return await response.json();
+export function updateEvent(id, event) {
+  return request(`events/${encodeURIComponent(id)}`, { method: 'PUT', data: event });
 }
 
-// ==========================================
-// DELETE AN EVENT
-// ==========================================
-export async function deleteEvent(id) {
-  const response = await fetch(`${API_URL}/api/events/${id}`, {
-    method: 'DELETE',
-  });
-
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Failed to delete event: ${error}`);
-  }
-
-  return await response.json();
+export function deleteEvent(id) {
+  return request(`events/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-// ==========================================
-// Request Canvas reload
-// ==========================================
-export async function pullCanvas(apiKey) {
-  const response = await fetch ( `${API_URL}/api/events/pullFromCanvas`,
-    {method: 'POST',
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({key: apiKey})
-    } )
-
-  if (!response.ok) {
-    throw new Error('Failed to request Canvas event update')
-  }
-
-  return await response.json();
+export function pullCanvas(apiKey) {
+  return request('events/pullFromCanvas', { method: 'POST', data: { key: apiKey } });
 }

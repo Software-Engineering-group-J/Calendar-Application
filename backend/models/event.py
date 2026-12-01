@@ -1,3 +1,5 @@
+from backend.models.account import Account  # Register the foreign key target.
+
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -30,6 +32,8 @@ class EventRecord(SQLModel, table=True):
         default_factory=lambda: str(uuid4()),
         primary_key=True,
     )
+
+    account_id: str | None = Field(default=None, foreign_key="accounts.id", index=True)
 
     title: str = Field(max_length=200)
     description: str = ""

@@ -78,7 +78,7 @@ This installs the frontend dependencies specified by the project's lockfile.
 
 Run the backend and frontend in two separate terminals, both opened in the repository root (Calendar-Application).
 
-The frontend's development API URL defaults to http://127.0.0.1:8000, so no local .env file is required. 
+Vite proxies browser requests from `/api` to `http://127.0.0.1:8000`. Open the app at the Vite URL.
 
 Before starting the backend, activate the Python virtual environment (.venv) in the backend terminal and verify that (.venv) appears at the beginning of the terminal prompt. The frontend terminal does not require the Python virtual environment to be activated.
 
@@ -104,14 +104,25 @@ until one is assigned. This upgrade is safe to run repeatedly. Back up an
 existing database before upgrading. Stop the backend before making a file copy
 of `backend/studysync.db`. Later schema changes require their own migrations.
 
-Group scheduling continues to use browser storage independently of API events.
+Accounts, sessions, and account ownership are added automatically. Existing
+calendar rows and browser group schedules created before accounts stay in
+storage. They are left unassigned so that a new account cannot claim another
+person's data. For a database with one known owner, a database administrator
+can back it up and assign verified legacy rows to that account using the
+`events.account_id` and `accounts.id` columns.
 
 ### 1. Start the backend (Terminal 1)
 
-With the virtual environment activated, run:
+With the virtual environment activated, run the command for your shell.
+The cookie setting enables HTTP for loopback development.
+
+```powershell
+$env:STUDYSYNC_SECURE_COOKIE = '0'
+python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
 
 ```bash
-python -m uvicorn main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
+STUDYSYNC_SECURE_COOKIE=0 python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 The API is available at http://127.0.0.1:8000. Interactive API documentation is at http://127.0.0.1:8000/docs. 
 
@@ -127,7 +138,27 @@ npm run dev
 
 Open the local URL printed by Vite, usually `http://localhost:5173`. The backend allows the default Vite local origins on ports 5173–5175.
 
-To stop either server, press `Ctrl+C` in its terminal. SQLite events survive backend restarts. Canvas connections are recreated when needed after a restart.
+To stop either server, press `Ctrl+C` in its terminal. SQLite accounts, sessions, and events survive backend restarts.
+
+### Account email setup
+
+Set these environment variables on the backend before starting it. Use a mail
+provider that supports SMTP with STARTTLS.
+
+| Variable | Value |
+| --- | --- |
+| `STUDYSYNC_PUBLIC_ORIGIN` | Frontend origin users open, such as `http://localhost:5173` locally or your HTTPS production origin |
+| `STUDYSYNC_SMTP_HOST` | SMTP server hostname |
+| `STUDYSYNC_SMTP_PORT` | STARTTLS port, defaults to `587` |
+| `STUDYSYNC_SMTP_FROM` | Sender address authorized by your mail provider |
+| `STUDYSYNC_SMTP_USERNAME` and `STUDYSYNC_SMTP_PASSWORD` | Provider credentials. Set both for an authenticated server and keep them in backend environment secrets. |
+
+New and existing accounts need to verify their email before accessing the
+planner. Users can choose **Resend verification email** on the account creation
+form. The verification link asks for the account password and expires after 24
+hours. **Forgot password?** sends a link valid for 30 minutes. Completing a
+password reset verifies the address and signs that account out on all devices.
+If email delivery fails, check the backend log and request another link.
 
 ## Development commands
 
@@ -200,7 +231,11 @@ AWS and deployment values are configured as GitHub Actions **variables** for the
 ## Current limitations and next steps
 
 - Configure persistent database storage and backups for the hosted backend.
-- Deploy the FastAPI backend and configure production CORS and the frontend's `VITE_API_URL`.
+- Serve the frontend and route `/api/*` to FastAPI on the same HTTPS origin.
+  Keep the default Secure cookie setting and leave `VITE_API_URL` unset for a
+  same-origin deployment. The frontend-only Amplify site requires a backend
+  before account features can work there. Authentication throttling is per
+  backend process.
 - Connect additional StudySync features such as courses, assignments, and study planning to the API.
 - Explore Canvas integration after the core application and storage are established.
 
@@ -233,10 +268,9 @@ API-backed Team Schedule. Browser back/forward works between these views.
 
 The **Group scheduling** page is a browser-local prototype independent of the
 API-backed Team Schedule. Participants are manually managed, with unique
-IDs and distinct display names. There are no accounts or cross-device sharing.
-Local schedules persist in browser storage under `studysync-group-scheduling-v1`.
-Using a different browser or origin starts a separate schedule; clearing browser
-storage removes it.
+IDs and distinct display names. Schedules are stored per StudySync account
+in the current browser. Using a different browser or origin starts a separate
+schedule. Clearing browser storage removes it.
 
 1. Add Alex, Sam, and Jordan as participants.
 2. Enter a busy event for Jordan, 10–11 AM, selecting only Jordan.
@@ -248,7 +282,7 @@ storage removes it.
    participants are retained, or delete it to free their time.
 
 Return to Calendar to see local group events and busy times in purple alongside
-API events. They appear even if the backend is offline. Navigate to the event's
+API events. They can still appear if the backend goes offline during an open session. Navigate to the event's
 date if it is outside the displayed month. Clicking a local event opens Group
 scheduling, where it can be edited or deleted. These local events are not
 uploaded to the API.

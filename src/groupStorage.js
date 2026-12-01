@@ -1,9 +1,13 @@
 export const GROUP_STORAGE_KEY = 'studysync-group-scheduling-v1';
 export const GROUP_SCHEDULE_CHANGED = 'studysync-group-schedule-changed';
 
-export function loadGroupSchedule() {
+export function groupStorageKey(accountId) {
+  return accountId ? `${GROUP_STORAGE_KEY}:${accountId}` : GROUP_STORAGE_KEY;
+}
+
+export function loadGroupSchedule(accountId) {
   try {
-    const saved = JSON.parse(localStorage.getItem(GROUP_STORAGE_KEY));
+    const saved = JSON.parse(localStorage.getItem(groupStorageKey(accountId)));
     if (saved && Array.isArray(saved.participants) && Array.isArray(saved.events) &&
       saved.participants.every((p) => typeof p.id === 'string' && typeof p.name === 'string') &&
       saved.events.every((e) => typeof e.id === 'string' && typeof e.title === 'string' &&
@@ -13,8 +17,8 @@ export function loadGroupSchedule() {
   return { participants: [], events: [] };
 }
 
-export function localCalendarEvents() {
-  const data = loadGroupSchedule();
+export function localCalendarEvents(accountId) {
+  const data = loadGroupSchedule(accountId);
   return data.events.map((event) => ({
     id: `local-group:${event.id}`,
     title: `${event.participantIds.length >= 2 ? 'Group' : event.busy === false ? 'Free' : 'Busy'}: ${event.title}`,
