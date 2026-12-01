@@ -37,9 +37,6 @@ class CanvasImportTests(DatabaseTestCase):
             "assignments": [self.assignment], "quizzes": [self.quiz],
         }
         self.connection.getCalendarEvents.return_value = [self.calendar_event]
-        cache = patch.dict(main.activeCanvasConnections, {}, clear=True)
-        cache.start()
-        self.addCleanup(cache.stop)
         factory = patch.object(main, "canvasConnection", return_value=self.connection)
         self.factory = factory.start()
         self.addCleanup(factory.stop)

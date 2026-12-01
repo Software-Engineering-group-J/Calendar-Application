@@ -1,11 +1,7 @@
 import { useState } from 'react';
 import { compareCalendars, isCalendarAvailable } from './groupEvents.js';
 import './GroupScheduler.css';
-import { GROUP_STORAGE_KEY, GROUP_SCHEDULE_CHANGED, loadGroupSchedule } from './groupStorage.js';
-
-const STORAGE_KEY = GROUP_STORAGE_KEY;
-
-const loadSchedule = loadGroupSchedule;
+import { groupStorageKey, GROUP_SCHEDULE_CHANGED, loadGroupSchedule } from './groupStorage.js';
 
 function blankForm() {
   return { title: '', start: '', end: '', participantIds: [], busy: true };
@@ -15,8 +11,8 @@ function timeLabel(event) {
   return `${new Date(event.start).toLocaleString()} – ${new Date(event.end).toLocaleString()}`;
 }
 
-export default function GroupScheduler() {
-  const [data, setData] = useState(loadSchedule);
+export default function GroupScheduler({ accountId } = {}) {
+  const [data, setData] = useState(() => loadGroupSchedule(accountId));
   const [name, setName] = useState('');
   const [form, setForm] = useState(blankForm);
   const [editingId, setEditingId] = useState(null);
@@ -25,7 +21,7 @@ export default function GroupScheduler() {
 
   function persist(updated) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      localStorage.setItem(groupStorageKey(accountId), JSON.stringify(updated));
       setData(updated);
       window.dispatchEvent(new Event(GROUP_SCHEDULE_CHANGED));
       setError('');
