@@ -2,12 +2,17 @@
 
 [![Frontend CI/CD Pipeline](https://github.com/Supazz/Calendar-Application/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Supazz/Calendar-Application/actions/workflows/ci.yml)
 
-## Project status — October 27, 2026
+## Project status — December 6, 2026
 
 StudySync is a calendar application with a React frontend connected to a Python FastAPI backend.
 
+[Open StudySync](https://main.d24s67ki04sunq.amplifyapp.com/)
+
 - The frontend provides a calendar with month, week, and day views, navigation, and event creation, editing, and deletion.
-- The frontend sends event requests to the backend through its REST API.
+- Users sign in with verified accounts and can reset their password by email. Calendar records, courses, and completion status are stored per account.
+- Users can organize assignments and exams by course, deadline, and priority, or import assignments, quizzes, and calendar events from OU Canvas.
+- The **Study schedule** tab uses deadlines and priorities to suggest sessions in calendar gaps. Users can refresh to cycle through feasible alternatives and mark work complete to update the timeline.
+- **Group scheduling** checks manually entered participant availability. Its participants and events are saved in the current browser per account.
 - The backend validates and serves events, and includes endpoints for filtering, upcoming events, scheduling conflicts, and event statistics.
 - The backend stores API events and imported Canvas events in SQLite at `backend/studysync.db`. Events survive backend restarts. Each local checkout has its own database, ignored by Git.
 - GitHub Actions runs frontend linting, build, and tests on pushes and pull requests. After a successful run on `main`, it waits for the matching AWS Amplify frontend deployment and reports whether it is healthy.
@@ -160,6 +165,20 @@ hours. **Forgot password?** sends a link valid for 30 minutes. Completing a
 password reset verifies the address and signs that account out on all devices.
 If email delivery fails, check the backend log and request another link.
 
+## Study schedule
+
+Open **Study schedule** after adding assignments or exams and recording busy
+times on the calendar. The timeline plans unfinished work due within seven
+days and reserves 30 minutes per assignment and 60 minutes per exam. Sessions
+fit around calendar commitments and finish by their deadlines. Overdue work and
+items that cannot fit appear under **Unscheduled items**.
+
+**Refresh schedule** recalculates from the current time and cycles through
+feasible swaps between sessions with the same priority. **Mark complete**
+saves completion through the API and regenerates the timeline. The generator
+validates calendar inputs before allocating time and displays an error if it
+encounters invalid records or duplicate IDs.
+
 ## Development commands
 
 ### Frontend tests
@@ -172,6 +191,9 @@ npm run test:run
 If you have not installed the frontend dependencies yet, run npm ci first.
 
 `npm test` runs the same one-shot test suite. `npm run test:watch` keeps Vitest running and watches for changes. GitHub Actions runs `npm run test:run`.
+
+Run `npm run test:run -- test/CWE20schedulegeneration.test.js` to run the
+schedule input validation tests on their own.
 
 ### Backend Tests
 
@@ -228,16 +250,15 @@ The workflow is [`.github/workflows/ci.yml`](.github/workflows/ci.yml). On pushe
 
 AWS and deployment values are configured as GitHub Actions **variables** for the `production` environment: `AWS_ROLE_ARN`, `AWS_REGION`, `AMPLIFY_APP_ID`, and `PRODUCTION_URL`. The IAM role must trust the GitHub OIDC provider and allow the Amplify deployment action to update the app.
 
+AWS Amplify hosts the frontend. Production routes `/api/*` to a separate
+FastAPI backend on EC2 through the frontend's HTTPS origin. Keep Secure cookies
+enabled and leave `VITE_API_URL` unset in this same-origin setup.
+
 ## Current limitations and next steps
 
-- Configure persistent database storage and backups for the hosted backend.
-- Serve the frontend and route `/api/*` to FastAPI on the same HTTPS origin.
-  Keep the default Secure cookie setting and leave `VITE_API_URL` unset for a
-  same-origin deployment. The frontend-only Amplify site requires a backend
-  before account features can work there. Authentication throttling is per
-  backend process.
-- Connect additional StudySync features such as courses, assignments, and study planning to the API.
-- Explore Canvas integration after the core application and storage are established.
+- Maintain backups for the hosted SQLite database. Authentication throttling is per backend process.
+- Group schedules are browser-local. Use the same browser profile and site origin to access them.
+- Canvas import uses an OU Canvas access token and adds records when requested. Repeating an import can create duplicates.
 
 ## Development workflow
 
@@ -263,10 +284,11 @@ all its participants; to represent partial attendance, record only the actual
 busy interval as a separate event. Editing preserves this setting.
 
 Open **Group scheduling** from the main navigation, or go directly to
-`/#group-scheduling`. The default Calendar page remains focused on the existing
-API-backed Team Schedule. Browser back/forward works between these views.
+`/#group-scheduling`. The default **Calendar** page shows the API-backed Team
+Schedule. Browser back/forward works between Calendar, Study schedule, and
+Group scheduling.
 
-The **Group scheduling** page is a browser-local prototype independent of the
+The **Group scheduling** page manages browser-local availability independently of the
 API-backed Team Schedule. Participants are manually managed, with unique
 IDs and distinct display names. Schedules are stored per StudySync account
 in the current browser. Using a different browser or origin starts a separate
@@ -287,7 +309,7 @@ date if it is outside the displayed month. Clicking a local event opens Group
 scheduling, where it can be edited or deleted. These local events are not
 uploaded to the API.
 
-Selecting one participant records busy time; selecting two or more creates a
+Selecting one participant records a personal event. Selecting two or more creates a
 group event, without a fixed participant limit. Existing group events also block
 their participants' time. Editing excludes the event itself from comparison.
 Remove participants from their events before deleting participant records.
