@@ -9,6 +9,40 @@
 .app-navigation a[aria-current="page"] { background: #2563eb; color: white; }
 .app-navigation a:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
 
+.study-timeline {
+  list-style: none;
+  margin: 1.25rem 0;
+  padding: 0;
+  border-left: 2px solid #bfdbfe;
+}
+
+.study-timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0.75rem 0 0.75rem 0.85rem;
+  padding: 1rem;
+  border: 1px solid #dbe4ef;
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.study-timeline h3, .study-timeline p { margin: 0.25rem 0; }
+.study-time { color: #1d4ed8; font-weight: 600; }
+.study-details { color: #475569; }
+.study-reason { color: #9a3412; }
+.study-timeline button {
+  padding: 0.55rem 0.8rem;
+  border: 1px solid #93c5fd;
+  border-radius: 0.4rem;
+  background: #eff6ff;
+  color: #1e40af;
+  cursor: pointer;
+}
+.study-timeline button:disabled { opacity: 0.6; cursor: wait; }
+
 html,
 body,
 #root {

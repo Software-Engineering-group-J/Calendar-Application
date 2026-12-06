@@ -58,6 +58,10 @@ export function updateEvent(id, event) {
   return request(`events/${encodeURIComponent(id)}`, { method: 'PUT', data: event });
 }
 
+export function completeEvent(id) {
+  return request(`events/${encodeURIComponent(id)}/complete`, { method: 'PATCH' });
+}
+
 export function deleteEvent(id) {
   return request(`events/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

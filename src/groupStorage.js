@@ -28,6 +28,7 @@ export function localCalendarEvents(accountId) {
     borderColor: '#7c3aed',
     extendedProps: {
       localGroupSchedule: true,
+      busy: event.busy !== false,
       participants: event.participantIds.map((id) => data.participants.find((p) => p.id === id)?.name || 'Unknown'),
     },
   }));

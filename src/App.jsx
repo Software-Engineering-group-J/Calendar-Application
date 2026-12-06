@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from 'react';
 import GroupScheduler from './GroupScheduler.jsx';
+import StudySchedule from './StudySchedule.jsx';
 import { localCalendarEvents, groupStorageKey, GROUP_SCHEDULE_CHANGED } from './groupStorage.js';
 
 import FullCalendar from '@fullcalendar/react';
@@ -12,12 +13,14 @@ import {
   getEvents,
   createEvent,
   updateEvent,
+  completeEvent,
   deleteEvent,
   pullCanvas
 } from './api.js';
 
 const COURSE_COLORS = ['#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#db2777', '#ca8a04', '#475569'];
 const DEFAULT_EVENT_COLOR = '#64748b';
+const PAGES = { '#calendar': 'Calendar', '#study-schedule': 'Study schedule', '#group-scheduling': 'Group scheduling' };
 
 function suggestedCourseColor(courses) {
   const usedColors = new Set(courses.map((course) => course.color?.toLowerCase()).filter(Boolean));
@@ -63,6 +66,8 @@ function toCalendarEvent(event, courses = []) {
       description: event.description || '',
       category: event.category || 'other',
       priority: event.priority || 'medium',
+      status: event.status || 'pending',
+      completed: event.completed === true,
       course: event.course || '',
       sourceTitle: event.title,
       color,
@@ -180,7 +185,7 @@ const styles = {
   },
 };
 
-function CalendarPage({ accountId }) {
+function CalendarPage({ accountId, showStudySchedule }) {
   const [events, setEvents] = useState([]);
   const [courses, setCourses] = useState([]);
   const [localEvents, setLocalEvents] = useState(() => localCalendarEvents(accountId));
@@ -418,6 +423,8 @@ function CalendarPage({ accountId }) {
       return;
     }
 
+    const existing = events.find((event) => event.id === editingId)?.extendedProps
+      || courses.find((course) => String(course.id) === editingId);
     const payload = {
       title: form.title.trim(),
       description: form.description.trim(),
@@ -425,6 +432,7 @@ function CalendarPage({ accountId }) {
       end: end.toISOString(),
       category: form.category,
       priority: form.priority,
+      ...(existing && { status: existing.status, completed: existing.completed }),
       course: form.category === 'course' ? form.title.trim() : form.course.trim() || null,
       color: form.category === 'course' ? form.color : null,
     };
@@ -501,6 +509,34 @@ function CalendarPage({ accountId }) {
 
   function handleDateClick(info) {
     openAddForm(info.date);
+  }
+
+  async function markComplete(id) {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const saved = toCalendarEvent(await completeEvent(id), courses);
+      setEvents((previous) => previous.map((event) => event.id === id ? saved : event));
+      return true;
+    } catch (err) {
+      setError(`Could not mark item complete: ${err.message}`);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (showStudySchedule) {
+    return (
+      <section style={styles.calendarCard} aria-labelledby="study-schedule-heading">
+        <h2 id="study-schedule-heading">Study schedule</h2>
+        {error && <p role="alert">{error}</p>}
+        {loading ? <p>Loading calendar events…</p> : (
+          <StudySchedule events={events} localEvents={localEvents} saving={saving} onComplete={markComplete} />
+        )}
+      </section>
+    );
   }
 
   return (
@@ -845,7 +881,7 @@ function CalendarPage({ accountId }) {
 }
 
 function App({ account, onSignOut, signingOut, accountError } = {}) {
-  const readPage = () => window.location.hash === '#group-scheduling' ? 'groups' : 'calendar';
+  const readPage = () => Object.hasOwn(PAGES, window.location.hash) ? window.location.hash : '#calendar';
   const [page, setPage] = useState(readPage);
 
   useEffect(() => {
@@ -855,7 +891,7 @@ function App({ account, onSignOut, signingOut, accountError } = {}) {
   }, []);
 
   useEffect(() => {
-    document.title = `${page === 'groups' ? 'Group scheduling' : 'Calendar'} | StudySync`;
+    document.title = `${PAGES[page]} | StudySync`;
   }, [page]);
 
   return (
@@ -871,11 +907,14 @@ function App({ account, onSignOut, signingOut, accountError } = {}) {
         )}
         {accountError && <p role="alert">{accountError}</p>}
         <nav className="app-navigation" aria-label="Main navigation">
-          <a href="#calendar" aria-current={page === 'calendar' ? 'page' : undefined}>Calendar</a>
-          <a href="#group-scheduling" aria-current={page === 'groups' ? 'page' : undefined}>Group scheduling</a>
+          {Object.entries(PAGES).map(([href, title]) => (
+            <a key={href} href={href} aria-current={page === href ? 'page' : undefined}>{title}</a>
+          ))}
         </nav>
       </header>
-      {page === 'groups' ? <GroupScheduler accountId={account?.id} /> : <CalendarPage accountId={account?.id} />}
+      {page === '#group-scheduling'
+        ? <GroupScheduler accountId={account?.id} />
+        : <CalendarPage accountId={account?.id} showStudySchedule={page === '#study-schedule'} />}
     </main>
   );
 }
