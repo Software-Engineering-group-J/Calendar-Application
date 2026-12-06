@@ -50,7 +50,8 @@ function formatCalendarTime(date) {
 // Convert a FastAPI event into a FullCalendar event.
 function toCalendarEvent(event, courses = []) {
   const isDeadlineItem = event.category === 'assignment' || event.category === 'exam';
-  const deadline = isDeadlineItem && event.end ? new Date(event.end) : null;
+  const deadline = isDeadlineItem && typeof event.end === 'string' ? Date.parse(event.end) : NaN;
+  const hasDeadline = Number.isFinite(new Date(deadline + 60_000).getTime());
   const course = event.course
     ? courses.find((savedCourse) => savedCourse.title.trim().toLocaleLowerCase() === event.course.trim().toLocaleLowerCase())
     : null;
@@ -58,8 +59,8 @@ function toCalendarEvent(event, courses = []) {
   return {
     id: String(event.id),
     title: event.title,
-    start: deadline ? deadline.toISOString() : event.start,
-    end: deadline ? new Date(deadline.getTime() + 60 * 1000).toISOString() : event.end,
+    start: hasDeadline ? new Date(deadline).toISOString() : event.start,
+    end: hasDeadline ? new Date(deadline + 60_000).toISOString() : event.end,
     allDay: event.category === 'course',
     ...(color ? { backgroundColor: colorTint(color), borderColor: color, textColor: color } : {}),
     extendedProps: {
@@ -67,11 +68,11 @@ function toCalendarEvent(event, courses = []) {
       category: event.category || 'other',
       priority: event.priority || 'medium',
       status: event.status || 'pending',
-      completed: event.completed === true,
+      completed: event.completed ?? false,
       course: event.course || '',
       sourceTitle: event.title,
       color,
-      deadline: deadline?.toISOString() || '',
+      deadline: isDeadlineItem ? event.end : '',
     },
   };
 }

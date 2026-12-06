@@ -6,7 +6,7 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
 export default function StudySchedule({ events, localEvents, saving, onComplete }) {
   const [now, setNow] = useState(() => Date.now());
   const [version, setVersion] = useState(0);
-  const { sessions, unscheduled } = useMemo(
+  const { sessions, unscheduled, error } = useMemo(
     () => generateStudySchedule([...events, ...localEvents], now, version),
     [events, localEvents, now, version],
   );
@@ -42,7 +42,7 @@ export default function StudySchedule({ events, localEvents, saving, onComplete 
         setNow(Date.now());
         setVersion((previous) => previous + 1);
       }}>Refresh schedule</button>
-      {sessions.length > 0 ? (
+      {error ? <p role="alert">{error}</p> : sessions.length > 0 ? (
         <ol className="study-timeline" aria-label="Study sessions">{sessions.map(renderItem)}</ol>
       ) : (
         <p>{unscheduled.length ? 'No study sessions fit before their deadlines.' : 'No unfinished assignments or exams due in the next 7 days.'}</p>
