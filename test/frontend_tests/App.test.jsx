@@ -114,6 +114,32 @@ it('shows saved local group events even when the API is unavailable', async () =
   expect(screen.getByRole('button', { name: 'Group: Group review' })).toBeInTheDocument();
 });
 
+it('saves completion and updates the study timeline', async () => {
+  const originalUrl = window.location.href;
+  window.history.replaceState(null, '', '#study-schedule');
+  const assignment = serverEvent({
+    title: 'Finish homework',
+    category: 'assignment',
+    start: new Date(Date.now() + 86_340_000).toISOString(),
+    end: new Date(Date.now() + 86_400_000).toISOString(),
+  });
+  fetch.mockResolvedValueOnce(jsonResponse({ events: [assignment] }))
+    .mockResolvedValueOnce(jsonResponse({ ...assignment, completed: true, status: 'completed' }));
+
+  try {
+    render(<App />);
+    const timeline = await screen.findByRole('list', { name: 'Study sessions' });
+    expect(timeline).toHaveTextContent('Finish homework');
+    fireEvent.click(screen.getByRole('button', { name: 'Mark Finish homework complete' }));
+    expect(await screen.findByText('No unfinished assignments or exams due in the next 7 days.')).toBeInTheDocument();
+    expect(fetch).toHaveBeenLastCalledWith('/api/events/server-event-1/complete', expect.objectContaining({
+      method: 'PATCH', credentials: 'include',
+    }));
+  } finally {
+    window.history.replaceState(null, '', originalUrl);
+  }
+});
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
