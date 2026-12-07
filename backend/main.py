@@ -1,5 +1,6 @@
 from __future__ import annotations
 from backend.cwe20_event_validation import validate_calendar_event
+from cwe770_notification_rate_limit import router as notification_router
 
 
 from datetime import datetime, timedelta, timezone
@@ -50,6 +51,7 @@ app = FastAPI(
 
 
 app.include_router(auth_router)
+app.include_router(notification_router)
 
 
 @app.exception_handler(RequestValidationError)
