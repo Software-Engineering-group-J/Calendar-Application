@@ -336,7 +336,7 @@ def home():
 
 
 @app.get("/api/health")
-def health_check(session: Session = Depends(get_session)):
+def health_check():
     return {
         "status": "healthy",
         "service": "StudySync API",
