@@ -1,16 +1,20 @@
 from __future__ import annotations
+from backend.cwe20_event_validation import validate_calendar_event
 
 
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from backend.auth import get_event_session, router as auth_router
 from pydantic import BaseModel, Field, ValidationError
 from contextlib import asynccontextmanager
 from backend.models.event import EventRecord
-from backend.database import create_tables, get_session
+from backend.database import create_tables
 from sqlmodel import Session, select
 # for canvas
 if __package__:
@@ -45,23 +49,22 @@ app = FastAPI(
 )
 
 
-# Allow the React/Vite development server to access the API.
-# Add production frontend origins before deploying.
+app.include_router(auth_router)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://localhost:5175",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:5174",
-        "http://127.0.0.1:5175",
-    ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith("/api/auth/") or request.url.path == "/api/events/pullFromCanvas":
+        return JSONResponse({"detail": "Check the submitted fields and try again."}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
+
+@app.middleware("http")
+async def prevent_api_caching(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # ============================================================
@@ -136,14 +139,14 @@ class EventUpdate(BaseModel):
     completed: Optional[bool] = None
 
 class apiKeyMessage(BaseModel):
-    key: str = None
+    key: str = Field(min_length=1, max_length=512)
 
 # ============================================================
 # DATABASE STORAGE
 # ============================================================
 
-# Event records persist in SQLite. Canvas API clients are cached per process.
-activeCanvasConnections: dict[str, canvasConnection] = {}
+def account_events(session: Session):
+    return select(EventRecord).where(EventRecord.account_id == session.info.get("account_id"))
 
 # ============================================================
 # TIMEOPS HELPER FUNCTIONS
@@ -178,7 +181,7 @@ def event_overlaps(first: Event, second: Event) -> bool:
 def get_event_or_404(event_id: str, session: Session) -> EventRecord:
     event = session.get(EventRecord, event_id)
 
-    if event is None:
+    if event is None or event.account_id != session.info.get("account_id"):
         raise HTTPException(
             status_code=404,
             detail="Event not found.",
@@ -337,7 +340,6 @@ def health_check(session: Session = Depends(get_session)):
     return {
         "status": "healthy",
         "service": "StudySync API",
-        "total_events": len(session.exec(select(EventRecord)).all()),
     }
 
 
@@ -355,9 +357,9 @@ def get_events(
     ),
     completed: Optional[bool] = None,
     search: Optional[str] = None,
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_event_session),
 ):
-    result = session.exec(select(EventRecord)).all()
+    result = session.exec(account_events(session)).all()
 
     if category is not None:
         result = [
@@ -410,14 +412,14 @@ def get_events(
 @app.get("/api/events/upcoming")
 def get_upcoming_events(
     days: int = Query(default=7, ge=1, le=365),
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_event_session),
 ):
     now = datetime.now(timezone.utc)
     cutoff = now + timedelta(days=days)
 
     upcoming = [
         event
-        for event in session.exec(select(EventRecord)).all()
+        for event in session.exec(account_events(session)).all()
         if (
             now <= normalized_utc(event.start) <= cutoff
             and not event.completed
@@ -441,10 +443,10 @@ def get_upcoming_events(
 # ============================================================
 
 @app.get("/api/events/conflicts")
-def get_event_conflicts(session: Session = Depends(get_session)):
+def get_event_conflicts(session: Session = Depends(get_event_session)):
     event_list = [
         event
-        for event in session.exec(select(EventRecord)).all()
+        for event in session.exec(account_events(session)).all()
         if event.status != EventStatus.cancelled
     ]
 
@@ -478,14 +480,14 @@ def get_event_conflicts(session: Session = Depends(get_session)):
 @app.get("/api/stats/study-time")
 def get_study_time(
     days: int = Query(default=7, ge=1, le=365),
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_event_session),
 ):
     now = datetime.now(timezone.utc)
     window_start = now - timedelta(days=days)
 
     study_events = [
         event
-        for event in session.exec(select(EventRecord)).all()
+        for event in session.exec(account_events(session)).all()
         if (
             event.category == Category.study
             and event.status != EventStatus.cancelled
@@ -536,8 +538,8 @@ def get_study_time(
 # ============================================================
 
 @app.get("/api/stats/overview")
-def get_statistics(session: Session = Depends(get_session)):
-    event_list = session.exec(select(EventRecord)).all()
+def get_statistics(session: Session = Depends(get_event_session)):
+    event_list = session.exec(account_events(session)).all()
 
     by_category = {
         category.value: sum(
@@ -582,8 +584,9 @@ def get_statistics(session: Session = Depends(get_session)):
 # ============================================================
 
 @app.get("/api/events/{event_id}", response_model=Event)
-def get_event(event_id: str, session: Session = Depends(get_session)):
+def get_event(event_id: str, session: Session = Depends(get_event_session)):
     return get_event_or_404(event_id, session)
+
 
 
 # ============================================================
@@ -595,20 +598,26 @@ def get_event(event_id: str, session: Session = Depends(get_session)):
     response_model=Event,
     status_code=status.HTTP_201_CREATED,
 )
-
 def create_event(
     event_data: EventInput,
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_event_session),
 ):
+    # CWE-20: Improper Input Validation
+    validate_calendar_event(
+        event_data.title,
+        event_data.description,
+    )
+
     validate_event_times(event_data.start, event_data.end)
 
-    new_event = EventRecord(**database_values(event_data))
+    new_event = EventRecord(account_id=session.info.get("account_id"), **database_values(event_data))
 
     session.add(new_event)
     session.commit()
     session.refresh(new_event)
 
     return new_event
+
 
 
 # ============================================================
@@ -619,7 +628,7 @@ def create_event(
 def update_event(
     event_id: str,
     event_data: EventInput,
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_event_session),
 ):
     updated_event = get_event_or_404(event_id, session)
 
@@ -645,7 +654,7 @@ def update_event(
 def patch_event(
     event_id: str,
     event_data: EventUpdate,
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_event_session),
 ):
     existing = get_event_or_404(event_id, session)
 
@@ -683,7 +692,7 @@ def patch_event(
     "/api/events/{event_id}/complete",
     response_model=Event,
 )
-def complete_event(event_id: str, session: Session = Depends(get_session)):
+def complete_event(event_id: str, session: Session = Depends(get_event_session)):
     event = get_event_or_404(event_id, session)
 
     event.completed = True
@@ -701,7 +710,7 @@ def complete_event(event_id: str, session: Session = Depends(get_session)):
 # ============================================================
 
 @app.delete("/api/events/{event_id}")
-def delete_event(event_id: str, session: Session = Depends(get_session)):
+def delete_event(event_id: str, session: Session = Depends(get_event_session)):
     event = get_event_or_404(event_id, session)
     session.delete(event)
     session.commit()
@@ -717,17 +726,14 @@ def delete_event(event_id: str, session: Session = Depends(get_session)):
 @app.post("/api/events/pullFromCanvas")
 def pullFromCanvas(
     CANVAS_API_KEY: apiKeyMessage,
-    session: Session = Depends(get_session),
+    session: Session = Depends(get_event_session),
 ):
 
     '''Creates a new canvasConnection object from an API key, then reads and adds all assignments and quizzes as events.'''
 
     CANVAS_API_KEY = CANVAS_API_KEY.key
 
-    if not CANVAS_API_KEY in activeCanvasConnections:
-        activeCanvasConnections[CANVAS_API_KEY] = canvasConnection(CANVAS_API_KEY)
-
-    workingConnection = activeCanvasConnections[CANVAS_API_KEY] #Alias for current Canvas connection
+    workingConnection = canvasConnection(CANVAS_API_KEY)
     convertedEvents: list(EventInput) = [] #Storage for converted Assignments/Quizzes
 
     #Try to load a bajillion courses, since this was written before I learned PaginatedList is (technically) iterable
@@ -766,7 +772,10 @@ def pullFromCanvas(
             pass
 
     # Commit the whole import together so failures do not leave a partial batch.
-    records = [EventRecord(**database_values(event)) for event in convertedEvents]
+    records = [
+        EventRecord(account_id=session.info.get("account_id"), **database_values(event))
+        for event in convertedEvents
+    ]
     try:
         session.add_all(records)
         session.commit()

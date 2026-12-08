@@ -2,12 +2,17 @@
 
 [![Frontend CI/CD Pipeline](https://github.com/Supazz/Calendar-Application/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Supazz/Calendar-Application/actions/workflows/ci.yml)
 
-## Project status — October 27, 2026
+## Project status — December 6, 2026
 
 StudySync is a calendar application with a React frontend connected to a Python FastAPI backend.
 
+[Open StudySync](https://main.d24s67ki04sunq.amplifyapp.com/)
+
 - The frontend provides a calendar with month, week, and day views, navigation, and event creation, editing, and deletion.
-- The frontend sends event requests to the backend through its REST API.
+- Users sign in with verified accounts and can reset their password by email. Calendar records, courses, and completion status are stored per account.
+- Users can organize assignments and exams by course, deadline, and priority, or import assignments, quizzes, and calendar events from OU Canvas.
+- The **Study schedule** tab uses deadlines and priorities to suggest sessions in calendar gaps. Users can refresh to cycle through feasible alternatives and mark work complete to update the timeline.
+- **Group scheduling** checks manually entered participant availability. Its participants and events are saved in the current browser per account.
 - The backend validates and serves events, and includes endpoints for filtering, upcoming events, scheduling conflicts, and event statistics.
 - The backend stores API events and imported Canvas events in SQLite at `backend/studysync.db`. Events survive backend restarts. Each local checkout has its own database, ignored by Git.
 - GitHub Actions runs frontend linting, build, and tests on pushes and pull requests. After a successful run on `main`, it waits for the matching AWS Amplify frontend deployment and reports whether it is healthy.
@@ -78,7 +83,7 @@ This installs the frontend dependencies specified by the project's lockfile.
 
 Run the backend and frontend in two separate terminals, both opened in the repository root (Calendar-Application).
 
-The frontend's development API URL defaults to http://127.0.0.1:8000, so no local .env file is required. 
+Vite proxies browser requests from `/api` to `http://127.0.0.1:8000`. Open the app at the Vite URL.
 
 Before starting the backend, activate the Python virtual environment (.venv) in the backend terminal and verify that (.venv) appears at the beginning of the terminal prompt. The frontend terminal does not require the Python virtual environment to be activated.
 
@@ -104,14 +109,25 @@ until one is assigned. This upgrade is safe to run repeatedly. Back up an
 existing database before upgrading. Stop the backend before making a file copy
 of `backend/studysync.db`. Later schema changes require their own migrations.
 
-Group scheduling continues to use browser storage independently of API events.
+Accounts, sessions, and account ownership are added automatically. Existing
+calendar rows and browser group schedules created before accounts stay in
+storage. They are left unassigned so that a new account cannot claim another
+person's data. For a database with one known owner, a database administrator
+can back it up and assign verified legacy rows to that account using the
+`events.account_id` and `accounts.id` columns.
 
 ### 1. Start the backend (Terminal 1)
 
-With the virtual environment activated, run:
+With the virtual environment activated, run the command for your shell.
+The cookie setting enables HTTP for loopback development.
+
+```powershell
+$env:STUDYSYNC_SECURE_COOKIE = '0'
+python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
 
 ```bash
-python -m uvicorn main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
+STUDYSYNC_SECURE_COOKIE=0 python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
 ```
 The API is available at http://127.0.0.1:8000. Interactive API documentation is at http://127.0.0.1:8000/docs. 
 
@@ -127,7 +143,41 @@ npm run dev
 
 Open the local URL printed by Vite, usually `http://localhost:5173`. The backend allows the default Vite local origins on ports 5173–5175.
 
-To stop either server, press `Ctrl+C` in its terminal. SQLite events survive backend restarts. Canvas connections are recreated when needed after a restart.
+To stop either server, press `Ctrl+C` in its terminal. SQLite accounts, sessions, and events survive backend restarts.
+
+### Account email setup
+
+Set these environment variables on the backend before starting it. Use a mail
+provider that supports SMTP with STARTTLS.
+
+| Variable | Value |
+| --- | --- |
+| `STUDYSYNC_PUBLIC_ORIGIN` | Frontend origin users open, such as `http://localhost:5173` locally or your HTTPS production origin |
+| `STUDYSYNC_SMTP_HOST` | SMTP server hostname |
+| `STUDYSYNC_SMTP_PORT` | STARTTLS port, defaults to `587` |
+| `STUDYSYNC_SMTP_FROM` | Sender address authorized by your mail provider |
+| `STUDYSYNC_SMTP_USERNAME` and `STUDYSYNC_SMTP_PASSWORD` | Provider credentials. Set both for an authenticated server and keep them in backend environment secrets. |
+
+New and existing accounts need to verify their email before accessing the
+planner. Users can choose **Resend verification email** on the account creation
+form. The verification link asks for the account password and expires after 24
+hours. **Forgot password?** sends a link valid for 30 minutes. Completing a
+password reset verifies the address and signs that account out on all devices.
+If email delivery fails, check the backend log and request another link.
+
+## Study schedule
+
+Open **Study schedule** after adding assignments or exams and recording busy
+times on the calendar. The timeline plans unfinished work due within seven
+days and reserves 30 minutes per assignment and 60 minutes per exam. Sessions
+fit around calendar commitments and finish by their deadlines. Overdue work and
+items that cannot fit appear under **Unscheduled items**.
+
+**Refresh schedule** recalculates from the current time and cycles through
+feasible swaps between sessions with the same priority. **Mark complete**
+saves completion through the API and regenerates the timeline. The generator
+validates calendar inputs before allocating time and displays an error if it
+encounters invalid records or duplicate IDs.
 
 ## Development commands
 
@@ -141,6 +191,9 @@ npm run test:run
 If you have not installed the frontend dependencies yet, run npm ci first.
 
 `npm test` runs the same one-shot test suite. `npm run test:watch` keeps Vitest running and watches for changes. GitHub Actions runs `npm run test:run`.
+
+Run `npm run test:run -- test/CWE20schedulegeneration.test.js` to run the
+schedule input validation tests on their own.
 
 ### Backend Tests
 
@@ -197,12 +250,15 @@ The workflow is [`.github/workflows/ci.yml`](.github/workflows/ci.yml). On pushe
 
 AWS and deployment values are configured as GitHub Actions **variables** for the `production` environment: `AWS_ROLE_ARN`, `AWS_REGION`, `AMPLIFY_APP_ID`, and `PRODUCTION_URL`. The IAM role must trust the GitHub OIDC provider and allow the Amplify deployment action to update the app.
 
+AWS Amplify hosts the frontend. Production routes `/api/*` to a separate
+FastAPI backend on EC2 through the frontend's HTTPS origin. Keep Secure cookies
+enabled and leave `VITE_API_URL` unset in this same-origin setup.
+
 ## Current limitations and next steps
 
-- Configure persistent database storage and backups for the hosted backend.
-- Deploy the FastAPI backend and configure production CORS and the frontend's `VITE_API_URL`.
-- Connect additional StudySync features such as courses, assignments, and study planning to the API.
-- Explore Canvas integration after the core application and storage are established.
+- Maintain backups for the hosted SQLite database. Authentication throttling is per backend process.
+- Group schedules are browser-local. Use the same browser profile and site origin to access them.
+- Canvas import uses an OU Canvas access token and adds records when requested. Repeating an import can create duplicates.
 
 ## Development workflow
 
@@ -228,15 +284,15 @@ all its participants; to represent partial attendance, record only the actual
 busy interval as a separate event. Editing preserves this setting.
 
 Open **Group scheduling** from the main navigation, or go directly to
-`/#group-scheduling`. The default Calendar page remains focused on the existing
-API-backed Team Schedule. Browser back/forward works between these views.
+`/#group-scheduling`. The default **Calendar** page shows the API-backed Team
+Schedule. Browser back/forward works between Calendar, Study schedule, and
+Group scheduling.
 
-The **Group scheduling** page is a browser-local prototype independent of the
+The **Group scheduling** page manages browser-local availability independently of the
 API-backed Team Schedule. Participants are manually managed, with unique
-IDs and distinct display names. There are no accounts or cross-device sharing.
-Local schedules persist in browser storage under `studysync-group-scheduling-v1`.
-Using a different browser or origin starts a separate schedule; clearing browser
-storage removes it.
+IDs and distinct display names. Schedules are stored per StudySync account
+in the current browser. Using a different browser or origin starts a separate
+schedule. Clearing browser storage removes it.
 
 1. Add Alex, Sam, and Jordan as participants.
 2. Enter a busy event for Jordan, 10–11 AM, selecting only Jordan.
@@ -248,12 +304,12 @@ storage removes it.
    participants are retained, or delete it to free their time.
 
 Return to Calendar to see local group events and busy times in purple alongside
-API events. They appear even if the backend is offline. Navigate to the event's
+API events. They can still appear if the backend goes offline during an open session. Navigate to the event's
 date if it is outside the displayed month. Clicking a local event opens Group
 scheduling, where it can be edited or deleted. These local events are not
 uploaded to the API.
 
-Selecting one participant records busy time; selecting two or more creates a
+Selecting one participant records a personal event. Selecting two or more creates a
 group event, without a fixed participant limit. Existing group events also block
 their participants' time. Editing excludes the event itself from comparison.
 Remove participants from their events before deleting participant records.

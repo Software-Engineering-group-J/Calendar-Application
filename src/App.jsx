@@ -1,7 +1,8 @@
 
 import { useEffect, useState } from 'react';
 import GroupScheduler from './GroupScheduler.jsx';
-import { localCalendarEvents, GROUP_STORAGE_KEY, GROUP_SCHEDULE_CHANGED } from './groupStorage.js';
+import StudySchedule from './StudySchedule.jsx';
+import { localCalendarEvents, groupStorageKey, GROUP_SCHEDULE_CHANGED } from './groupStorage.js';
 
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
@@ -12,12 +13,14 @@ import {
   getEvents,
   createEvent,
   updateEvent,
+  completeEvent,
   deleteEvent,
   pullCanvas
 } from './api.js';
 
 const COURSE_COLORS = ['#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#db2777', '#ca8a04', '#475569'];
 const DEFAULT_EVENT_COLOR = '#64748b';
+const PAGES = { '#calendar': 'Calendar', '#study-schedule': 'Study schedule', '#group-scheduling': 'Group scheduling' };
 
 function suggestedCourseColor(courses) {
   const usedColors = new Set(courses.map((course) => course.color?.toLowerCase()).filter(Boolean));
@@ -47,7 +50,8 @@ function formatCalendarTime(date) {
 // Convert a FastAPI event into a FullCalendar event.
 function toCalendarEvent(event, courses = []) {
   const isDeadlineItem = event.category === 'assignment' || event.category === 'exam';
-  const deadline = isDeadlineItem && event.end ? new Date(event.end) : null;
+  const deadline = isDeadlineItem && typeof event.end === 'string' ? Date.parse(event.end) : NaN;
+  const hasDeadline = Number.isFinite(new Date(deadline + 60_000).getTime());
   const course = event.course
     ? courses.find((savedCourse) => savedCourse.title.trim().toLocaleLowerCase() === event.course.trim().toLocaleLowerCase())
     : null;
@@ -55,18 +59,20 @@ function toCalendarEvent(event, courses = []) {
   return {
     id: String(event.id),
     title: event.title,
-    start: deadline ? deadline.toISOString() : event.start,
-    end: deadline ? new Date(deadline.getTime() + 60 * 1000).toISOString() : event.end,
+    start: hasDeadline ? new Date(deadline).toISOString() : event.start,
+    end: hasDeadline ? new Date(deadline + 60_000).toISOString() : event.end,
     allDay: event.category === 'course',
     ...(color ? { backgroundColor: colorTint(color), borderColor: color, textColor: color } : {}),
     extendedProps: {
       description: event.description || '',
       category: event.category || 'other',
       priority: event.priority || 'medium',
+      status: event.status || 'pending',
+      completed: event.completed ?? false,
       course: event.course || '',
       sourceTitle: event.title,
       color,
-      deadline: deadline?.toISOString() || '',
+      deadline: isDeadlineItem ? event.end : '',
     },
   };
 }
@@ -180,14 +186,14 @@ const styles = {
   },
 };
 
-function CalendarPage() {
+function CalendarPage({ accountId, showStudySchedule }) {
   const [events, setEvents] = useState([]);
   const [courses, setCourses] = useState([]);
-  const [localEvents, setLocalEvents] = useState(localCalendarEvents);
+  const [localEvents, setLocalEvents] = useState(() => localCalendarEvents(accountId));
   useEffect(() => {
-    const update = () => setLocalEvents(localCalendarEvents());
+    const update = () => setLocalEvents(localCalendarEvents(accountId));
     const onStorage = (event) => {
-      if (event.key === GROUP_STORAGE_KEY || event.key === null) update();
+      if (event.key === groupStorageKey(accountId) || event.key === null) update();
     };
     window.addEventListener('storage', onStorage);
     window.addEventListener(GROUP_SCHEDULE_CHANGED, update);
@@ -195,7 +201,7 @@ function CalendarPage() {
       window.removeEventListener('storage', onStorage);
       window.removeEventListener(GROUP_SCHEDULE_CHANGED, update);
     };
-  }, []);
+  }, [accountId]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -204,7 +210,8 @@ function CalendarPage() {
   const [editingId, setEditingId] = useState(null);
 
   const [showCanvasForm, setShowCanvasForm] = useState(false); //For canvas key form
-  var canvas_api_key;
+  const [canvasImporting, setCanvasImporting] = useState(false);
+  const [calendarVersion, setCalendarVersion] = useState(0);
 
   const [form, setForm] = useState({
     title: '',
@@ -261,19 +268,24 @@ function CalendarPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [calendarVersion]);
 
   //Try to pull events from the specified Canvas key.
-  function canvasPulled(e) {
+  async function canvasPulled(event) {
     event.preventDefault();
-
-    const form = e.target;
-    const formData = new FormData(form);
-
-    canvas_api_key = formData.get("key");
-
-    console.log(pullCanvas( canvas_api_key ));
-    setShowCanvasForm(false);
+    const form = event.currentTarget;
+    const apiKey = new FormData(form).get('key');
+    form.reset();
+    setCanvasImporting(true);
+    try {
+      await pullCanvas(apiKey);
+      setShowCanvasForm(false);
+      setCalendarVersion((version) => version + 1);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCanvasImporting(false);
+    }
   }
 
   //Main widget for Canvas API key
@@ -282,9 +294,9 @@ function CalendarPage() {
     <div>
     <form onSubmit={canvasPulled} >
     <h2 htmlFor="keybar">API Key</h2>
-    <input id = "keybar" name = "key"/>
+    <input id="keybar" name="key" type="password" autoComplete="off" required />
 
-    <button type = "submit"> Pull </button>
+    <button type="submit" disabled={canvasImporting}>Pull</button>
     <button type = "button" onClick={ ()=>setShowCanvasForm(false) } > Cancel </button>
 
     </form> </div>);
@@ -412,6 +424,8 @@ function CalendarPage() {
       return;
     }
 
+    const existing = events.find((event) => event.id === editingId)?.extendedProps
+      || courses.find((course) => String(course.id) === editingId);
     const payload = {
       title: form.title.trim(),
       description: form.description.trim(),
@@ -419,6 +433,7 @@ function CalendarPage() {
       end: end.toISOString(),
       category: form.category,
       priority: form.priority,
+      ...(existing && { status: existing.status, completed: existing.completed }),
       course: form.category === 'course' ? form.title.trim() : form.course.trim() || null,
       color: form.category === 'course' ? form.color : null,
     };
@@ -495,6 +510,34 @@ function CalendarPage() {
 
   function handleDateClick(info) {
     openAddForm(info.date);
+  }
+
+  async function markComplete(id) {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const saved = toCalendarEvent(await completeEvent(id), courses);
+      setEvents((previous) => previous.map((event) => event.id === id ? saved : event));
+      return true;
+    } catch (err) {
+      setError(`Could not mark item complete: ${err.message}`);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (showStudySchedule) {
+    return (
+      <section style={styles.calendarCard} aria-labelledby="study-schedule-heading">
+        <h2 id="study-schedule-heading">Study schedule</h2>
+        {error && <p role="alert">{error}</p>}
+        {loading ? <p>Loading calendar events…</p> : (
+          <StudySchedule events={events} localEvents={localEvents} saving={saving} onComplete={markComplete} />
+        )}
+      </section>
+    );
   }
 
   return (
@@ -838,8 +881,8 @@ function CalendarPage() {
   );
 }
 
-function App() {
-  const readPage = () => window.location.hash === '#group-scheduling' ? 'groups' : 'calendar';
+function App({ account, onSignOut, signingOut, accountError } = {}) {
+  const readPage = () => Object.hasOwn(PAGES, window.location.hash) ? window.location.hash : '#calendar';
   const [page, setPage] = useState(readPage);
 
   useEffect(() => {
@@ -849,7 +892,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    document.title = `${page === 'groups' ? 'Group scheduling' : 'Calendar'} | StudySync`;
+    document.title = `${PAGES[page]} | StudySync`;
   }, [page]);
 
   return (
@@ -857,12 +900,22 @@ function App() {
       <header>
         <h1>📅 StudySync</h1>
         <p>Team Calendar &amp; Event Management</p>
+        {account && (
+          <p>
+            Signed in as {account.name}{' '}
+            <button type="button" onClick={onSignOut} disabled={signingOut}>Sign out</button>
+          </p>
+        )}
+        {accountError && <p role="alert">{accountError}</p>}
         <nav className="app-navigation" aria-label="Main navigation">
-          <a href="#calendar" aria-current={page === 'calendar' ? 'page' : undefined}>Calendar</a>
-          <a href="#group-scheduling" aria-current={page === 'groups' ? 'page' : undefined}>Group scheduling</a>
+          {Object.entries(PAGES).map(([href, title]) => (
+            <a key={href} href={href} aria-current={page === href ? 'page' : undefined}>{title}</a>
+          ))}
         </nav>
       </header>
-      {page === 'groups' ? <GroupScheduler /> : <CalendarPage />}
+      {page === '#group-scheduling'
+        ? <GroupScheduler accountId={account?.id} />
+        : <CalendarPage accountId={account?.id} showStudySchedule={page === '#study-schedule'} />}
     </main>
   );
 }
