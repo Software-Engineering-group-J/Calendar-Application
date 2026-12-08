@@ -69,3 +69,11 @@ export function deleteEvent(id) {
 export function pullCanvas(apiKey) {
   return request('events/pullFromCanvas', { method: 'POST', data: { key: apiKey } });
 }
+
+export function getGroupSchedule() {
+  return request('group-schedule');
+}
+
+export function saveGroupSchedule(schedule) {
+  return request('group-schedule', { method: 'PUT', data: schedule });
+}

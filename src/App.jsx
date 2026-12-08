@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import GroupScheduler from './GroupScheduler.jsx';
 import StudySchedule from './StudySchedule.jsx';
-import { localCalendarEvents, groupStorageKey, GROUP_SCHEDULE_CHANGED } from './groupStorage.js';
+import { groupCalendarEvents, useGroupSchedule } from './groupStorage.js';
 
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
@@ -186,22 +186,10 @@ const styles = {
   },
 };
 
-function CalendarPage({ accountId, showStudySchedule }) {
+function CalendarPage({ showStudySchedule, groupSchedule }) {
   const [events, setEvents] = useState([]);
   const [courses, setCourses] = useState([]);
-  const [localEvents, setLocalEvents] = useState(() => localCalendarEvents(accountId));
-  useEffect(() => {
-    const update = () => setLocalEvents(localCalendarEvents(accountId));
-    const onStorage = (event) => {
-      if (event.key === groupStorageKey(accountId) || event.key === null) update();
-    };
-    window.addEventListener('storage', onStorage);
-    window.addEventListener(GROUP_SCHEDULE_CHANGED, update);
-    return () => {
-      window.removeEventListener('storage', onStorage);
-      window.removeEventListener(GROUP_SCHEDULE_CHANGED, update);
-    };
-  }, [accountId]);
+  const localEvents = groupCalendarEvents(groupSchedule.data);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -327,7 +315,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
 
   // Open the Edit Event popup.
   function openEditForm(info) {
-    if (info.event.extendedProps.localGroupSchedule) {
+    if (info.event.extendedProps.groupSchedule) {
       window.location.hash = 'group-scheduling';
       return;
     }
@@ -884,6 +872,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
 function App({ account, onSignOut, signingOut, accountError } = {}) {
   const readPage = () => Object.hasOwn(PAGES, window.location.hash) ? window.location.hash : '#calendar';
   const [page, setPage] = useState(readPage);
+  const groupSchedule = useGroupSchedule(account?.id);
 
   useEffect(() => {
     const onHashChange = () => setPage(readPage());
@@ -914,8 +903,8 @@ function App({ account, onSignOut, signingOut, accountError } = {}) {
         </nav>
       </header>
       {page === '#group-scheduling'
-        ? <GroupScheduler accountId={account?.id} />
-        : <CalendarPage accountId={account?.id} showStudySchedule={page === '#study-schedule'} />}
+        ? <GroupScheduler key={account?.id} {...groupSchedule} />
+        : <CalendarPage groupSchedule={groupSchedule} showStudySchedule={page === '#study-schedule'} />}
     </main>
   );
 }

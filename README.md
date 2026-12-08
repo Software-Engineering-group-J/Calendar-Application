@@ -116,6 +116,12 @@ person's data. For a database with one known owner, a database administrator
 can back it up and assign verified legacy rows to that account using the
 `events.account_id` and `accounts.id` columns.
 
+Group scheduling saves each account's participants and events in SQLite. The
+first time a signed-in account loads its schedule, the app imports that
+account's browser schedule if it has no database schedule yet. Participant
+names are entries in the account's schedule, so adding a name does not share
+the schedule with another account.
+
 ### 1. Start the backend (Terminal 1)
 
 With the virtual environment activated, run the command for your shell.

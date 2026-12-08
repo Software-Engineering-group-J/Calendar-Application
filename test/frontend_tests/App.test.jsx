@@ -102,16 +102,23 @@ beforeEach(() => {
   vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
-it('shows saved local group events even when the API is unavailable', async () => {
-  localStorage.setItem('studysync-group-scheduling-v1', JSON.stringify({
+it('imports a browser group schedule and shows it on the calendar', async () => {
+  const schedule = {
     participants: [{ id: 'alex', name: 'Alex' }, { id: 'sam', name: 'Sam' }],
     events: [{ id: 'local-1', title: 'Group review', start: '2026-10-21T10:00:00Z',
       end: '2026-10-21T11:00:00Z', participantIds: ['alex', 'sam'] }],
+  };
+  localStorage.setItem('studysync-group-scheduling-v1:owner', JSON.stringify(schedule));
+  fetch.mockImplementation(async (url, options) => {
+    if (url === '/api/events') return jsonResponse({ events: [] });
+    if (options.method === 'GET') return jsonResponse({ revision: 0, participants: [], events: [] });
+    return jsonResponse({ ...schedule, revision: 1 });
+  });
+  render(<App account={{ id: 'owner', name: 'Alex' }} />);
+  expect(await screen.findByRole('button', { name: 'Group: Group review' })).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith('/api/group-schedule', expect.objectContaining({
+    method: 'PUT', body: JSON.stringify({ ...schedule, revision: 0 }),
   }));
-  fetch.mockRejectedValue(new Error('Backend offline'));
-  render(<App />);
-  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Backend offline'));
-  expect(screen.getByRole('button', { name: 'Group: Group review' })).toBeInTheDocument();
 });
 
 it('saves completion and updates the study timeline', async () => {

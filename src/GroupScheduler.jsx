@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { compareCalendars, isCalendarAvailable } from './groupEvents.js';
 import './GroupScheduler.css';
-import { groupStorageKey, GROUP_SCHEDULE_CHANGED, loadGroupSchedule } from './groupStorage.js';
 
 function blankForm() {
   return { title: '', start: '', end: '', participantIds: [], busy: true };
@@ -11,28 +10,31 @@ function timeLabel(event) {
   return `${new Date(event.start).toLocaleString()} – ${new Date(event.end).toLocaleString()}`;
 }
 
-export default function GroupScheduler({ accountId } = {}) {
-  const [data, setData] = useState(() => loadGroupSchedule(accountId));
+export default function GroupScheduler({ data, error: loadError, save }) {
+  const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
   const [form, setForm] = useState(blankForm);
   const [editingId, setEditingId] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
-  function persist(updated) {
+  async function persist(updated) {
+    setSaving(true);
     try {
-      localStorage.setItem(groupStorageKey(accountId), JSON.stringify(updated));
-      setData(updated);
-      window.dispatchEvent(new Event(GROUP_SCHEDULE_CHANGED));
+      await save(updated);
       setError('');
       return true;
-    } catch {
-      setError('Could not save in this browser. Check available storage and browser permissions.');
+    } catch (error) {
+      setError(error.message || 'Could not save the group schedule.');
       return false;
+    } finally {
+      setSaving(false);
     }
   }
 
-  function addParticipant(e) {
+  if (!data) return <p role={loadError ? 'alert' : 'status'}>{loadError || 'Loading group schedule…'}</p>;
+
+  async function addParticipant(e) {
     e.preventDefault();
     setMessage('');
     const trimmed = name.trim();
@@ -41,7 +43,7 @@ export default function GroupScheduler({ accountId } = {}) {
       setError('That participant name already exists. Use a distinct name.');
       return;
     }
-    if (persist({ ...data, participants: [...data.participants, { id: crypto.randomUUID(), name: trimmed }] })) {
+    if (await persist({ ...data, participants: [...data.participants, { id: crypto.randomUUID(), name: trimmed }] })) {
       setName('');
       setMessage(`${trimmed} added.`);
     }
@@ -58,7 +60,7 @@ export default function GroupScheduler({ accountId } = {}) {
     setEditingId(null);
   }
 
-  function saveEvent(e) {
+  async function saveEvent(e) {
     e.preventDefault();
     setMessage('');
     setError('');
@@ -75,6 +77,10 @@ export default function GroupScheduler({ accountId } = {}) {
     const users = data.participants.filter((p) => form.participantIds.includes(p.id)).map((p) => ({
       ...p, events: data.events.filter((event) => event.id !== editingId && event.participantIds.includes(p.id)),
     }));
+    if (users.length !== form.participantIds.length) {
+      setError('Some selected participants were removed. Select participants again.');
+      return;
+    }
     const compatible = users.length >= 2
       ? compareCalendars({ event: candidate, users })
       : isCalendarAvailable(candidate, users[0].events);
@@ -83,7 +89,7 @@ export default function GroupScheduler({ accountId } = {}) {
       setError(`Time conflict for: ${conflicts.map((p) => p.name).join(', ')}. Choose another time.`);
       return;
     }
-    if (persist({ ...data, events: editingId
+    if (await persist({ ...data, events: editingId
       ? data.events.map((event) => event.id === editingId ? candidate : event)
       : [...data.events, candidate] })) {
       resetForm();
@@ -103,11 +109,11 @@ export default function GroupScheduler({ accountId } = {}) {
     setError('');
   }
 
-  function removeParticipant(participant) {
+  async function removeParticipant(participant) {
     if (data.events.some((event) => event.participantIds.includes(participant.id))) {
       setError('Remove this participant from their events before removing them.'); return;
     }
-    if (persist({ ...data, participants: data.participants.filter((p) => p.id !== participant.id) })) {
+    if (await persist({ ...data, participants: data.participants.filter((p) => p.id !== participant.id) })) {
       setForm((previous) => ({ ...previous, participantIds: previous.participantIds.filter((id) => id !== participant.id) }));
       setMessage(`${participant.name} removed.`);
     }
@@ -125,10 +131,10 @@ export default function GroupScheduler({ accountId } = {}) {
           <form onSubmit={addParticipant}>
             <label htmlFor="participant-name">Participant name</label>
             <input id="participant-name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} required />
-            <button type="submit">Add participant</button>
+            <button type="submit" disabled={saving}>Add participant</button>
           </form>
           <ul>{data.participants.map((p) => <li key={p.id}>{p.name}{' '}
-            <button type="button" className="group-secondary" onClick={() => removeParticipant(p)} aria-label={`Remove participant ${p.name}`}>Remove</button>
+            <button type="button" className="group-secondary" disabled={saving} onClick={() => removeParticipant(p)} aria-label={`Remove participant ${p.name}`}>Remove</button>
           </li>)}</ul>
           {!data.participants.length && <p>Add at least two participants to schedule a group event.</p>}
         </div>
@@ -154,21 +160,21 @@ export default function GroupScheduler({ accountId } = {}) {
               </label>)}
               {!data.participants.length && <p>Add participants first.</p>}
             </fieldset>
-            <button type="submit" disabled={!data.participants.length}>{form.participantIds.length >= 2 ? 'Save group event' : form.busy ? 'Save busy event' : 'Save free event'}</button>
+            <button type="submit" disabled={saving || !data.participants.length}>{form.participantIds.length >= 2 ? 'Save group event' : form.busy ? 'Save busy event' : 'Save free event'}</button>
             {editingId && <button type="button" className="group-secondary" onClick={resetForm}>Cancel edit</button>}
           </form>
         </div>
       </div>
       <h3>3. Saved schedule</h3>
-      {!data.events.length && <p>No local events yet. Add busy times before proposing a group event.</p>}
+      {!data.events.length && <p>No events yet. Add busy times before proposing a group event.</p>}
       <ul className="group-event-list">{[...data.events].sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).map((event) => (
         <li key={event.id}>
           <strong>{event.title}</strong> <span>({event.participantIds.length >= 2 ? 'Group event' : 'Personal event'} · {event.busy === false ? 'Free' : 'Busy'})</span>
           <div>{timeLabel(event)}</div>
           <div>Participants: {event.participantIds.map((id) => data.participants.find((p) => p.id === id)?.name || 'Unknown').join(', ')}</div>
           <button type="button" className="group-secondary" onClick={() => editEvent(event)} aria-label={`Edit ${event.title}`}>Edit</button>
-          <button type="button" className="group-secondary" aria-label={`Delete ${event.title}`} onClick={() => {
-            if (persist({ ...data, events: data.events.filter((item) => item.id !== event.id) })) {
+          <button type="button" className="group-secondary" disabled={saving} aria-label={`Delete ${event.title}`} onClick={async () => {
+            if (await persist({ ...data, events: data.events.filter((item) => item.id !== event.id) })) {
               if (editingId === event.id) resetForm();
               setMessage('Event deleted.');
             }
