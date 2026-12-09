@@ -1,18 +1,21 @@
 const API_URL = import.meta.env.VITE_API_URL ?? '';
 export const SESSION_EXPIRED = 'studysync-session-expired';
 
+// Core fetch wrapper that attaches session cookies and CSRF protection headers
 async function request(path, { method = 'GET', data, accountRequired = true } = {}) {
   const headers = {};
+  // Include custom header on state-changing requests to satisfy backend CORS/CSRF check
   if (method !== 'GET') headers['X-StudySync-Request'] = '1';
   if (data !== undefined) headers['Content-Type'] = 'application/json';
 
   const response = await fetch(`${API_URL}/api/${path}`, {
     method,
-    credentials: 'include',
+    credentials: 'include', // Sends HttpOnly session cookie
     headers,
     body: data === undefined ? undefined : JSON.stringify(data),
   });
 
+  // Notify AuthContext if the user's session cookie expired
   if (response.status === 401 && accountRequired) {
     window.dispatchEvent(new Event(SESSION_EXPIRED));
   }
@@ -68,4 +71,9 @@ export function deleteEvent(id) {
 
 export function pullCanvas(apiKey) {
   return request('events/pullFromCanvas', { method: 'POST', data: { key: apiKey } });
+}
+
+// NEW: Calls the FastAPI CWE-770 rate-limited notification endpoint
+export function requestNotification(notificationData) {
+  return request('notifications/generate', { method: 'POST', data: notificationData });
 }

@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react';
 import GroupScheduler from './GroupScheduler.jsx';
 import StudySchedule from './StudySchedule.jsx';
@@ -15,7 +14,8 @@ import {
   updateEvent,
   completeEvent,
   deleteEvent,
-  pullCanvas
+  pullCanvas,
+  requestNotification, // Import the notification endpoint helper
 } from './api.js';
 
 const COURSE_COLORS = ['#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#db2777', '#ca8a04', '#475569'];
@@ -47,7 +47,7 @@ function formatCalendarTime(date) {
     : `${hour12}:${String(minutes).padStart(2, '0')}${suffix}`;
 }
 
-// Convert a FastAPI event into a FullCalendar event.
+// Convert a FastAPI event record into the shape expected by FullCalendar
 function toCalendarEvent(event, courses = []) {
   const isDeadlineItem = event.category === 'assignment' || event.category === 'exam';
   const deadline = isDeadlineItem && typeof event.end === 'string' ? Date.parse(event.end) : NaN;
@@ -77,7 +77,7 @@ function toCalendarEvent(event, courses = []) {
   };
 }
 
-// Convert a Date into the format used by datetime-local inputs.
+// Convert a JS Date into the 'YYYY-MM-DDTHH:MM' string required by <input type="datetime-local">
 function toDateTimeLocal(date) {
   const d = new Date(date);
   const offset = d.getTimezoneOffset() * 60000;
@@ -92,7 +92,7 @@ const styles = {
     maxWidth: '1200px',
     margin: '30px auto',
     padding: '24px',
-    fontFamily: 'Arial, sans-serif',                // Change the font style of eveything here!
+    fontFamily: 'Arial, sans-serif',
     color: '#1e293b',
   },
 
@@ -105,9 +105,8 @@ const styles = {
     marginBottom: '30px',
   },
 
-                                        
   button: {
-    background: 'red',                // + Add Event box Color location 
+    background: 'red',
     color: 'white',
     border: 'none',
     borderRadius: '8px',
@@ -157,8 +156,8 @@ const styles = {
   },
 
   modal: {
-    background: 'white',              // Change modal inside '+Add Event' background color
-    color: '#1e293b',                  // Change popup letter/text color 
+    background: 'white',
+    color: '#1e293b',
     borderRadius: '12px',
     padding: '28px',
     width: '100%',
@@ -184,12 +183,33 @@ const styles = {
     fontSize: '14px',
     fontFamily: 'inherit',
   },
+
+  // Floating pop-up toast banner for event creation notifications
+  toast: {
+    position: 'fixed',
+    right: '24px',
+    bottom: '24px',
+    zIndex: 10000,
+    background: '#0f172a',
+    color: 'white',
+    borderLeft: '5px solid #22c55e',
+    borderRadius: '10px',
+    padding: '14px 18px',
+    boxShadow: '0 12px 30px rgba(15, 23, 42, 0.28)',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    maxWidth: '380px',
+  },
 };
 
-function CalendarPage({ accountId, showStudySchedule }) {
+function CalendarPage({ account, showStudySchedule }) {
+  const accountId = account?.id;
   const [events, setEvents] = useState([]);
   const [courses, setCourses] = useState([]);
   const [localEvents, setLocalEvents] = useState(() => localCalendarEvents(accountId));
+
+  // Sync browser-local group events whenever localStorage updates
   useEffect(() => {
     const update = () => setLocalEvents(localCalendarEvents(accountId));
     const onStorage = (event) => {
@@ -202,14 +222,25 @@ function CalendarPage({ accountId, showStudySchedule }) {
       window.removeEventListener(GROUP_SCHEDULE_CHANGED, update);
     };
   }, [accountId]);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const [showForm, setShowForm] = useState(false); //For add/edit form
+  // State for the pop-up notification toast when an event is created
+  const [notification, setNotification] = useState(null);
+
+  // Automatically dismiss the pop-up notification after 4 seconds
+  useEffect(() => {
+    if (!notification) return;
+    const timer = setTimeout(() => setNotification(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notification]);
+
+  const [showForm, setShowForm] = useState(false); // Controls Add/Edit modal visibility
   const [editingId, setEditingId] = useState(null);
 
-  const [showCanvasForm, setShowCanvasForm] = useState(false); //For canvas key form
+  const [showCanvasForm, setShowCanvasForm] = useState(false); // Controls Canvas import popup
   const [canvasImporting, setCanvasImporting] = useState(false);
   const [calendarVersion, setCalendarVersion] = useState(0);
 
@@ -225,7 +256,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
     color: '#2563eb',
   });
 
-  // Load events from the Python backend.
+  // Load persisted events and courses from the FastAPI backend
   useEffect(() => {
     let active = true;
 
@@ -270,7 +301,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
     };
   }, [calendarVersion]);
 
-  //Try to pull events from the specified Canvas key.
+  // Import assignments, quizzes, and calendar events from OU Canvas
   async function canvasPulled(event) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -281,6 +312,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
       await pullCanvas(apiKey);
       setShowCanvasForm(false);
       setCalendarVersion((version) => version + 1);
+      setNotification('Canvas events imported into StudySync.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -288,22 +320,20 @@ function CalendarPage({ accountId, showStudySchedule }) {
     }
   }
 
-  //Main widget for Canvas API key
   function CanvasKeyPopup() {
     return (
-    <div>
-    <form onSubmit={canvasPulled} >
-    <h2 htmlFor="keybar">API Key</h2>
-    <input id="keybar" name="key" type="password" autoComplete="off" required />
-
-    <button type="submit" disabled={canvasImporting}>Pull</button>
-    <button type = "button" onClick={ ()=>setShowCanvasForm(false) } > Cancel </button>
-
-    </form> </div>);
+      <div>
+        <form onSubmit={canvasPulled}>
+          <h2 htmlFor="keybar">API Key</h2>
+          <input id="keybar" name="key" type="password" autoComplete="off" required />
+          <button type="submit" disabled={canvasImporting}>Pull</button>
+          <button type="button" onClick={() => setShowCanvasForm(false)}>Cancel</button>
+        </form>
+      </div>
+    );
   }
 
-
-  // Open the Add Event popup.
+  // Open the Add Event modal prefilled with default start/end times
   function openAddForm(date = new Date(), category = 'other') {
     const start = new Date(date);
     const end = new Date(start.getTime() + 60 * 60 * 1000);
@@ -325,7 +355,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
     setShowForm(true);
   }
 
-  // Open the Edit Event popup.
+  // Open the Edit Event modal when clicking an existing FullCalendar item
   function openEditForm(info) {
     if (info.event.extendedProps.localGroupSchedule) {
       window.location.hash = 'group-scheduling';
@@ -385,7 +415,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
     }));
   }
 
-  // Save new or edited events through FastAPI.
+  // Save a newly created or updated event through FastAPI
   async function handleSubmit(e) {
     e.preventDefault();
 
@@ -469,6 +499,38 @@ function CalendarPage({ accountId, showStudySchedule }) {
           : [...previous, calendarEvent]);
       }
 
+      // Trigger the pop-up notification whenever a NEW item is created
+      if (!editingId) {
+        const kindLabel =
+          form.category === 'course'
+            ? 'Course'
+            : form.category === 'assignment'
+              ? 'Assignment'
+              : form.category === 'exam'
+                ? 'Exam'
+                : 'Event';
+
+        const defaultNotice = `${kindLabel} created: "${saved.title}"`;
+        setNotification(defaultNotice);
+
+        // Also call the CWE-770 rate-limited backend notification generator
+        // Best-effort so UI creation never fails if rate-limited or offline in unit tests
+        requestNotification({
+          event_title: saved.title,
+          message: `Scheduled ${kindLabel.toLowerCase()} starting ${new Date(saved.start).toLocaleString()}`,
+          recipient_email: account?.email || null,
+        })
+          .then((res) => {
+            if (res?.preview) setNotification(res.preview);
+          })
+          .catch((err) => {
+            // Surface CWE-770 rate-limit feedback if the user creates events too rapidly
+            if (err?.status === 429) {
+              setNotification(`Rate limit reached: ${err.message}`);
+            }
+          });
+      }
+
       closeForm();
     } catch (err) {
       setError(`Could not save event: ${err.message}`);
@@ -477,7 +539,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
     }
   }
 
-  // Delete an event through FastAPI.
+  // Delete an event or course through FastAPI
   async function deleteRecord(id, type = 'event') {
     if (!id || saving) return;
 
@@ -542,9 +604,34 @@ function CalendarPage({ accountId, showStudySchedule }) {
 
   return (
     <div>
+      {/* POP-UP NOTIFICATION TOAST (appears when a new event is created) */}
+      {notification && (
+        <div role="status" aria-live="polite" style={styles.toast}>
+          <span>{notification}</span>
+          <button
+            type="button"
+            onClick={() => setNotification(null)}
+            aria-label="Dismiss notification"
+            style={{
+              background: 'transparent',
+              color: '#cbd5e1',
+              border: 'none',
+              fontSize: '18px',
+              lineHeight: 1,
+              cursor: 'pointer',
+              padding: '0 4px',
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* HEADER */}
       <header style={styles.header}>
-        <button type = "button" style = {styles.button} onClick={ ()=> setShowCanvasForm(true) } >Import Canvas</button>
+        <button type="button" style={styles.button} onClick={() => setShowCanvasForm(true)}>
+          Import Canvas
+        </button>
 
         <button
           type="button"
@@ -555,7 +642,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
         </button>
       </header>
 
-      {/* Canvas form entry*/}
+      {/* Canvas form entry */}
       {showCanvasForm && CanvasKeyPopup()}
 
       {/* CALENDAR */}
@@ -721,13 +808,13 @@ function CalendarPage({ accountId, showStudySchedule }) {
 
             <form onSubmit={handleSubmit}>
               <label style={styles.label} htmlFor="event-title">
-              {form.category === 'course'
-                ? 'Course Name'
-                : form.category === 'assignment'
-                  ? 'Assignment Title'
-                  : form.category === 'exam'
-                    ? 'Exam Title'
-                    : 'Event Title'}
+                {form.category === 'course'
+                  ? 'Course Name'
+                  : form.category === 'assignment'
+                    ? 'Assignment Title'
+                    : form.category === 'exam'
+                      ? 'Exam Title'
+                      : 'Event Title'}
               </label>
 
               <input
@@ -740,7 +827,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
                   updateField('title', e.target.value)
                 }
                 placeholder={form.category === 'course' ? 'e.g. Biology 101' : 'e.g. Research paper'}
-              />                                                    {/* Change SE Meeting location....above */}
+              />
 
               {(form.category === 'assignment' || form.category === 'exam') && (
                 <>
@@ -788,7 +875,7 @@ function CalendarPage({ accountId, showStudySchedule }) {
               )}
 
               <label style={styles.label}>
-                Description                                         {/* Change Description location */}             
+                Description
               </label>
 
               <textarea
@@ -797,12 +884,12 @@ function CalendarPage({ accountId, showStudySchedule }) {
                   minHeight: '90px',
                   resize: 'vertical',
                 }}
-                value={form.description}                  
+                value={form.description}
                 onChange={(e) =>
                   updateField('description', e.target.value)
                 }
                 placeholder="Event details..."
-              />                                                    {/* Change Event Details inside Description Box, location */}  
+              />
 
               {(form.category === 'assignment' || form.category === 'exam') && (
                 <>
@@ -843,8 +930,8 @@ function CalendarPage({ accountId, showStudySchedule }) {
                   {saving
                     ? 'Saving...'
                     : editingId
-                    ? 'Save Changes'
-                    : `Create ${form.category === 'other' ? 'Event' : `${form.category[0].toUpperCase()}${form.category.slice(1)}`}`}
+                      ? 'Save Changes'
+                      : `Create ${form.category === 'other' ? 'Event' : `${form.category[0].toUpperCase()}${form.category.slice(1)}`}`}
                 </button>
 
                 <button
@@ -856,8 +943,8 @@ function CalendarPage({ accountId, showStudySchedule }) {
                     background: '#64748b',
                   }}
                 >
-                  Cancel                                        {/* Change the 'Cancel' wording right here! */}
-                </button>                        
+                  Cancel
+                </button>
 
                 {editingId && (
                   <button
@@ -915,14 +1002,9 @@ function App({ account, onSignOut, signingOut, accountError } = {}) {
       </header>
       {page === '#group-scheduling'
         ? <GroupScheduler accountId={account?.id} />
-        : <CalendarPage accountId={account?.id} showStudySchedule={page === '#study-schedule'} />}
+        : <CalendarPage account={account} showStudySchedule={page === '#study-schedule'} />}
     </main>
   );
 }
 
 export default App;
-
-
-
-
-
