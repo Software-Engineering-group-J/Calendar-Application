@@ -73,6 +73,40 @@ export function pullCanvas(apiKey) {
   return request('events/pullFromCanvas', { method: 'POST', data: { key: apiKey } });
 }
 
+export function getGroupSchedule() {
+  return request('group-schedule');
+}
+
+export function saveGroupSchedule(schedule) {
+  return request('group-schedule', { method: 'PUT', data: schedule });
+}
+
+export function searchScheduleMembers(query) {
+  return request(`group-schedule/members?q=${encodeURIComponent(query)}`);
+}
+
+export async function getSharedGroupEvents() {
+  const events = await request('group-schedule/shared');
+  if (!Array.isArray(events)) throw new Error('Invalid shared group events response.');
+  return events;
+}
+
+function sharedGroupEventPath(organizerId, eventId) {
+  return `group-schedule/shared/event?${new URLSearchParams({ organizerId, eventId })}`;
+}
+
+export function getSharedGroupEvent(organizerId, eventId) {
+  return request(sharedGroupEventPath(organizerId, eventId));
+}
+
+export function updateSharedGroupEvent(organizerId, eventId, data) {
+  return request(sharedGroupEventPath(organizerId, eventId), { method: 'PUT', data });
+}
+
+export function deleteSharedGroupEvent(organizerId, eventId, revision) {
+  return request(`${sharedGroupEventPath(organizerId, eventId)}&revision=${revision}`, { method: 'DELETE' });
+}
+
 // NEW: Calls the FastAPI CWE-770 rate-limited notification endpoint
 export function requestNotification(notificationData) {
   return request('notifications/generate', { method: 'POST', data: notificationData });

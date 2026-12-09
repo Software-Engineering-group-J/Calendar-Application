@@ -11,6 +11,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from backend.auth import get_event_session, router as auth_router
+from backend.group_schedule import router as group_schedule_router
 from pydantic import BaseModel, Field, ValidationError
 from contextlib import asynccontextmanager
 from backend.models.event import EventRecord
@@ -50,6 +51,7 @@ app = FastAPI(
 
 
 app.include_router(auth_router)
+app.include_router(group_schedule_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -632,6 +634,7 @@ def update_event(
 ):
     updated_event = get_event_or_404(event_id, session)
 
+    validate_calendar_event(event_data.title, event_data.description)
     validate_event_times(
         event_data.start,
         event_data.end,
@@ -670,6 +673,7 @@ def patch_event(
     except ValidationError:
         raise HTTPException(status_code=422, detail="Invalid event fields.")
 
+    validate_calendar_event(updated_event.title, updated_event.description)
     validate_event_times(
         updated_event.start,
         updated_event.end,
