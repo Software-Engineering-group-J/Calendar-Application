@@ -634,6 +634,7 @@ def update_event(
 ):
     updated_event = get_event_or_404(event_id, session)
 
+    validate_calendar_event(event_data.title, event_data.description)
     validate_event_times(
         event_data.start,
         event_data.end,
@@ -672,6 +673,7 @@ def patch_event(
     except ValidationError:
         raise HTTPException(status_code=422, detail="Invalid event fields.")
 
+    validate_calendar_event(updated_event.title, updated_event.description)
     validate_event_times(
         updated_event.start,
         updated_event.end,
