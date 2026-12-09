@@ -16,7 +16,8 @@ try:
         API_KEY = keyFile.readline()
     keyPresent = True
 except FileNotFoundError:
-    print("warn: 'PPCKEY.txt' file not found, not running live pull tests\nIf you want to run the live tests to pull data from OU Canvas, pull a temporary personal key from Canvas by going to Account -> Settings -> Approved Integrations -> New Access Token, then copy it's contents into the aforementioned filename. This is not advisable, so there are placeholder tests to poke at some functionalities without using your key.")
+    #print("warn: 'PPCKEY.txt' file not found, not running live pull tests\nIf you want to run the live tests to pull data from OU Canvas, pull a temporary personal key from Canvas by going to Account -> Settings -> Approved Integrations -> New Access Token, then copy it's contents into the aforementioned filename. This is not advisable, so there are placeholder tests to poke at some functionalities without using your key.")
+    pass
 
 if keyPresent:
     #Check if you're enrolled in the class first
