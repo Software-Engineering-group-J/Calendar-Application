@@ -1,7 +1,8 @@
 from datetime import datetime
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import AwareDatetime, BaseModel, Field, model_validator
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import AwareDatetime, BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session, select, update
@@ -19,13 +20,17 @@ class Participant(BaseModel):
     accountId: str | None = None
 
 
-class GroupEvent(BaseModel):
-    id: str = Field(min_length=1)
+class GroupEventDetails(BaseModel):
     title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=1000)
     start: AwareDatetime
     end: AwareDatetime
-    participantIds: list[str] = Field(min_length=1)
     busy: bool = True
+
+
+class GroupEvent(GroupEventDetails):
+    id: str = Field(min_length=1)
+    participantIds: list[str] = Field(min_length=1)
     shared: bool = False
 
 
@@ -71,14 +76,25 @@ class SharedEvent(GroupEvent):
     participantNames: list[str]
 
 
+class SharedEventEditor(BaseModel):
+    revision: int
+    event: GroupEvent
+    participants: list[Participant]
+
+
+class SharedEventUpdate(GroupEventDetails):
+    revision: int = Field(ge=0)
+    accountIds: list[str] = Field(min_length=1)
+
+
 @router.get("/members")
-def search_members(q: str = Query(min_length=2, max_length=100), session: Session = Depends(get_event_session)):
-    query = q.strip().lower()
-    if len(query) < 2:
+def search_members(q: str = Query(min_length=1, max_length=100), session: Session = Depends(get_event_session)):
+    query = q.strip()
+    if not query:
         return []
     matches = session.exec(
         select(Account.id, Account.name)
-        .where(Account.email_verified.is_(True), func.lower(Account.name).startswith(query, autoescape=True))
+        .where(Account.email_verified.is_(True), func.instr(func.lower(Account.name), func.lower(query)) == 1)
         .order_by(func.lower(Account.name), Account.id)
         .limit(10)
     )
@@ -87,10 +103,11 @@ def search_members(q: str = Query(min_length=2, max_length=100), session: Sessio
 
 @router.get("/shared", response_model=list[SharedEvent])
 def read_shared_events(session: Session = Depends(get_event_session)):
+    account_id = session.info["account_id"]
     memberships = session.exec(
         select(GroupEventMember, GroupScheduleRecord)
         .join(GroupScheduleRecord, GroupScheduleRecord.account_id == GroupEventMember.organizer_id)
-        .where(GroupEventMember.account_id == session.info["account_id"])
+        .where(GroupEventMember.account_id == account_id)
     ).all()
     schedules = {}
     shared = []
@@ -98,29 +115,133 @@ def read_shared_events(session: Session = Depends(get_event_session)):
         if record.account_id not in schedules:
             schedules[record.account_id] = (
                 {event["id"]: event for event in record.schedule["events"]},
-                {participant["id"]: participant["name"] for participant in record.schedule["participants"]},
+                {participant["id"]: participant for participant in record.schedule["participants"]},
             )
-        events, names = schedules[record.account_id]
-        event = events[member.event_id]
+        events, participants = schedules[record.account_id]
+        event = events.get(member.event_id)
+        if not event or not event.get("shared") or not any(
+            participants[participant_id].get("accountId") == account_id for participant_id in event["participantIds"]
+        ):
+            continue
         shared.append(SharedEvent(
             **event, organizerId=member.organizer_id,
-            participantNames=[names[participant_id] for participant_id in event["participantIds"]],
+            participantNames=[participants[participant_id]["name"] for participant_id in event["participantIds"]],
         ))
     return sorted(shared, key=lambda event: (event.start, event.organizerId, event.id))
 
 
-@router.get("", response_model=VersionedSchedule)
-def read_schedule(session: Session = Depends(get_event_session)):
-    record = session.get(GroupScheduleRecord, session.info["account_id"])
+def _read_schedule(account_id: str, session: Session) -> VersionedSchedule:
+    record = session.get(GroupScheduleRecord, account_id)
     if record is None:
         return VersionedSchedule(revision=0)
     return VersionedSchedule(revision=record.revision, **record.schedule)
 
 
+def _shared_event_for_member(organizer_id: str, event_id: str, session: Session):
+    account_id = session.info["account_id"]
+    if session.get(GroupEventMember, (organizer_id, event_id, account_id)) is None:
+        raise HTTPException(404, "Shared group event not found.")
+    schedule = _read_schedule(organizer_id, session)
+    event = next((event for event in schedule.events if event.id == event_id and event.shared), None)
+    if event is not None:
+        participants = [participant for participant in schedule.participants if participant.id in event.participantIds]
+        if any(participant.accountId == account_id for participant in participants):
+            return schedule, event, participants
+    raise HTTPException(404, "Shared group event not found.")
+
+
+@router.get("/shared/event", response_model=SharedEventEditor)
+def read_shared_event(
+    organizer_id: str = Query(alias="organizerId", min_length=1),
+    event_id: str = Query(alias="eventId", min_length=1),
+    session: Session = Depends(get_event_session),
+):
+    schedule, event, participants = _shared_event_for_member(organizer_id, event_id, session)
+    return SharedEventEditor(revision=schedule.revision, event=event, participants=participants)
+
+
+@router.put("/shared/event", status_code=204)
+def update_shared_event(
+    data: SharedEventUpdate,
+    organizer_id: str = Query(alias="organizerId", min_length=1),
+    event_id: str = Query(alias="eventId", min_length=1),
+    session: Session = Depends(get_event_session),
+):
+    schedule, event, _ = _shared_event_for_member(organizer_id, event_id, session)
+    if schedule.revision != data.revision:
+        raise HTTPException(409, "This group schedule changed. Reopen the event before trying again.")
+
+    unique_ids = set(data.accountIds)
+    accounts = _verified_accounts(unique_ids, session)
+    if len(unique_ids) != len(data.accountIds) or accounts.keys() != unique_ids:
+        raise HTTPException(422, "Choose distinct, verified StudySync accounts.")
+    roster = {participant.accountId: participant for participant in schedule.participants if participant.accountId}
+    participant_ids = []
+    for account_id in data.accountIds:
+        participant = roster.get(account_id)
+        if participant is None:
+            participant = next((
+                item for item in schedule.participants if item.accountId is None
+                and item.name.strip().lower() == accounts[account_id].lower()
+            ), None)
+            if participant is None:
+                participant = Participant(id=str(uuid4()), name=accounts[account_id], accountId=account_id)
+                schedule.participants.append(participant)
+            else:
+                participant.accountId = account_id
+        participant_ids.append(participant.id)
+
+    details = data.model_dump(exclude={"revision", "accountIds"})
+    updated = event.model_copy(update={**details, "participantIds": participant_ids})
+    try:
+        payload = ScheduleUpdate(
+            revision=data.revision, participants=schedule.participants, saveEventId=event_id,
+            events=[updated if item.id == event_id else item for item in schedule.events],
+        )
+    except ValidationError as error:
+        raise HTTPException(422, error.errors()[0]["msg"]) from error
+    _save_schedule(payload, organizer_id, session)
+    return Response(status_code=204)
+
+
+@router.delete("/shared/event", status_code=204)
+def delete_shared_event(
+    organizer_id: str = Query(alias="organizerId", min_length=1),
+    event_id: str = Query(alias="eventId", min_length=1),
+    revision: int = Query(ge=0),
+    session: Session = Depends(get_event_session),
+):
+    schedule, event, _ = _shared_event_for_member(organizer_id, event_id, session)
+    if schedule.revision != revision:
+        raise HTTPException(409, "This group schedule changed. Reopen the event before trying again.")
+    _save_schedule(ScheduleUpdate(
+        revision=revision,
+        participants=schedule.participants,
+        events=[item for item in schedule.events if item.id != event.id],
+    ), organizer_id, session)
+    return Response(status_code=204)
+
+
+def _verified_accounts(account_ids: set[str], session: Session) -> dict[str, str]:
+    if not account_ids:
+        return {}
+    return dict(session.exec(select(Account.id, Account.name).where(
+        Account.id.in_(account_ids), Account.email_verified.is_(True),
+    )).all())
+
+
+@router.get("", response_model=VersionedSchedule)
+def read_schedule(session: Session = Depends(get_event_session)):
+    return _read_schedule(session.info["account_id"], session)
+
+
 @router.put("", response_model=VersionedSchedule)
 def save_schedule(data: ScheduleUpdate, session: Session = Depends(get_event_session)):
-    account_id = session.info["account_id"]
-    previous = read_schedule(session)
+    return _save_schedule(data, session.info["account_id"], session)
+
+
+def _save_schedule(data: ScheduleUpdate, account_id: str, session: Session) -> VersionedSchedule:
+    previous = _read_schedule(account_id, session)
     if previous.revision != data.revision:
         raise HTTPException(409, "The schedule changed in another session. Review the latest schedule and try again.")
     legacy_import = data.importLegacy and data.revision == 0 and previous.revision == 0
@@ -129,11 +250,7 @@ def save_schedule(data: ScheduleUpdate, session: Session = Depends(get_event_ses
     linked_ids = {participant.accountId for participant in data.participants if participant.accountId}
     if legacy_import and linked_ids:
         raise HTTPException(422, "Link imported participants after importing the schedule.")
-    accounts = {}
-    if linked_ids:
-        accounts = dict(session.exec(select(Account.id, Account.name).where(
-            Account.id.in_(linked_ids), Account.email_verified.is_(True),
-        )).all())
+    accounts = _verified_accounts(linked_ids, session)
     participant_accounts = {}
     for participant in data.participants:
         if participant.accountId in accounts:

@@ -87,3 +87,19 @@ export async function getSharedGroupEvents() {
   if (!Array.isArray(events)) throw new Error('Invalid shared group events response.');
   return events;
 }
+
+function sharedGroupEventPath(organizerId, eventId) {
+  return `group-schedule/shared/event?${new URLSearchParams({ organizerId, eventId })}`;
+}
+
+export function getSharedGroupEvent(organizerId, eventId) {
+  return request(sharedGroupEventPath(organizerId, eventId));
+}
+
+export function updateSharedGroupEvent(organizerId, eventId, data) {
+  return request(sharedGroupEventPath(organizerId, eventId), { method: 'PUT', data });
+}
+
+export function deleteSharedGroupEvent(organizerId, eventId, revision) {
+  return request(`${sharedGroupEventPath(organizerId, eventId)}&revision=${revision}`, { method: 'DELETE' });
+}

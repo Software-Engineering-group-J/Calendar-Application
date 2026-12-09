@@ -2,7 +2,9 @@
 import { useEffect, useState } from 'react';
 import GroupScheduler from './GroupScheduler.jsx';
 import StudySchedule from './StudySchedule.jsx';
-import { groupCalendarEvents, sharedGroupCalendarEvents, useGroupSchedule, useSharedGroupEvents } from './groupStorage.js';
+import {
+  groupCalendarEvents, isGroupEventParticipant, sharedGroupCalendarEvents, useGroupSchedule, useSharedGroupEditor, useSharedGroupEvents,
+} from './groupStorage.js';
 
 import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
@@ -107,7 +109,7 @@ const styles = {
 
                                         
   button: {
-    background: 'red',                // + Add Event box Color location 
+    background: '#2563eb',                // + Add Event box Color location 
     color: 'white',
     border: 'none',
     borderRadius: '8px',
@@ -186,10 +188,12 @@ const styles = {
   },
 };
 
-function CalendarPage({ showStudySchedule, groupSchedule, sharedGroups, calendarDate }) {
+function CalendarPage({ accountId, showStudySchedule, groupSchedule, calendarDate, onEditGroupEvent }) {
   const [events, setEvents] = useState([]);
   const [courses, setCourses] = useState([]);
-  const localEvents = [...groupCalendarEvents(groupSchedule.data), ...sharedGroupCalendarEvents(sharedGroups?.events)];
+  const sharedGroups = useSharedGroupEvents(accountId, showStudySchedule ? '#study-schedule' : '#calendar');
+  const localEvents = [...groupCalendarEvents(groupSchedule.data, accountId), ...sharedGroupCalendarEvents(sharedGroups?.events)];
+  const sharedGroupsError = sharedGroups?.error && `Could not refresh shared group events. ${sharedGroups.error}`;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -200,7 +204,6 @@ function CalendarPage({ showStudySchedule, groupSchedule, sharedGroups, calendar
   const [showCanvasForm, setShowCanvasForm] = useState(false); //For canvas key form
   const [canvasImporting, setCanvasImporting] = useState(false);
   const [calendarVersion, setCalendarVersion] = useState(0);
-  const [groupSelection, setGroupSelection] = useState(null);
 
   const [form, setForm] = useState({
     title: '',
@@ -314,14 +317,11 @@ function CalendarPage({ showStudySchedule, groupSchedule, sharedGroups, calendar
     setShowForm(true);
   }
 
-  const ownedGroupEvent = groupSchedule.data?.events.find(
-    (event) => event.id === groupSelection?.extendedProps.groupEventId,
-  );
-
   // Open the Edit Event popup.
   function openEditForm(info) {
     if (info.event.extendedProps.groupSchedule) {
-      setGroupSelection(info.event);
+      const { groupEventId, groupOrganizerId } = info.event.extendedProps;
+      onEditGroupEvent(groupEventId, info.event.startStr, groupOrganizerId);
       return;
     }
     const event = info.event;
@@ -525,6 +525,7 @@ function CalendarPage({ showStudySchedule, groupSchedule, sharedGroups, calendar
     return (
       <section style={styles.calendarCard} aria-labelledby="study-schedule-heading">
         <h2 id="study-schedule-heading">Study schedule</h2>
+        {sharedGroupsError && <p role="alert">{sharedGroupsError}</p>}
         {error && <p role="alert">{error}</p>}
         {loading ? <p>Loading calendar events…</p> : (
           <StudySchedule events={events} localEvents={localEvents} saving={saving} onComplete={markComplete} />
@@ -554,7 +555,8 @@ function CalendarPage({ showStudySchedule, groupSchedule, sharedGroups, calendar
       {/* CALENDAR */}
       <section style={styles.calendarCard}>
         <h2>Team Schedule</h2>
-        <p>Events from Group scheduling appear in purple, including events with one participant.</p>
+        {sharedGroupsError && <p role="alert">{sharedGroupsError}</p>}
+        <p>Group scheduling events appear in purple. Select one to edit it in Group scheduling.</p>
 
         <p>
           Click a date to create an event.
@@ -677,31 +679,6 @@ function CalendarPage({ showStudySchedule, groupSchedule, sharedGroups, calendar
           </div>
         )}
       </section>
-
-      {groupSelection && (
-        <div style={styles.overlay}>
-          <div style={styles.modal} role="dialog" aria-modal="true" aria-labelledby="group-heading">
-            {ownedGroupEvent ? (
-              <GroupScheduler
-                key={groupSelection.id}
-                {...groupSchedule}
-                event={ownedGroupEvent}
-                onClose={() => setGroupSelection(null)}
-              />
-            ) : (
-              <>
-                <h2 id="group-heading">{groupSelection.title}</h2>
-                <p>{groupSelection.start?.toLocaleString()} – {groupSelection.end?.toLocaleString()}</p>
-                <p>Participants: {groupSelection.extendedProps.participants.join(', ')}</p>
-                <p>{groupSelection.extendedProps.groupEventId
-                  ? 'This event is no longer on your schedule.'
-                  : 'The organizer can edit or delete this event.'}</p>
-                <button type="button" style={styles.button} onClick={() => setGroupSelection(null)}>Close</button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* ADD / EDIT EVENT MODAL */}
       {showForm && (
@@ -900,15 +877,30 @@ function CalendarPage({ showStudySchedule, groupSchedule, sharedGroups, calendar
   );
 }
 
+function SharedGroupEditor({ accountId, organizerId, eventId, onClose }) {
+  const editor = useSharedGroupEditor(accountId, organizerId, eventId);
+  return <GroupScheduler key={editor.event?.id} {...editor} accountId={accountId}
+    onClose={(saved) => onClose(saved ?? editor.event)} />;
+}
+
 function App({ account, onSignOut, signingOut, accountError } = {}) {
-  const readPage = () => Object.hasOwn(PAGES, window.location.hash) ? window.location.hash : '#calendar';
-  const [page, setPage] = useState(readPage);
+  const [hash, setHash] = useState(() => window.location.hash);
+  const [path, query] = hash.split('?');
+  const page = Object.hasOwn(PAGES, path) ? path : '#calendar';
+  const params = new URLSearchParams(query);
+  const groupEventId = page === '#group-scheduling' ? params.get('event') : null;
+  const organizerId = groupEventId ? params.get('organizer') : null;
   const [calendarDate, setCalendarDate] = useState(undefined);
-  const groupSchedule = useGroupSchedule(account?.id);
-  const sharedGroups = useSharedGroupEvents(account?.id, page);
+  const groupSchedule = useGroupSchedule(account?.id, page !== '#group-scheduling');
+  const groupEvent = groupEventId && !organizerId
+    ? groupSchedule.data?.events.find((event) => event.id === groupEventId)
+    : undefined;
+  const hiddenEvents = !groupEventId && groupSchedule.data
+    ? groupSchedule.data.events.filter((event) => !isGroupEventParticipant(event, groupSchedule.data.participants, account?.id))
+    : [];
 
   useEffect(() => {
-    const onHashChange = () => setPage(readPage());
+    const onHashChange = () => setHash(window.location.hash);
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
@@ -916,6 +908,22 @@ function App({ account, onSignOut, signingOut, accountError } = {}) {
   useEffect(() => {
     document.title = `${PAGES[page]} | StudySync`;
   }, [page]);
+
+  function viewCalendar(event) {
+    if (event) setCalendarDate(event.start);
+    window.location.hash = 'calendar';
+  }
+
+  function groupEventLink(eventId, owner) {
+    const params = new URLSearchParams({ event: eventId });
+    if (owner) params.set('organizer', owner);
+    return `#group-scheduling?${params}`;
+  }
+
+  function editGroupEvent(eventId, start, owner) {
+    setCalendarDate(start);
+    window.location.hash = groupEventLink(eventId, owner);
+  }
 
   return (
     <main style={styles.page}>
@@ -928,7 +936,6 @@ function App({ account, onSignOut, signingOut, accountError } = {}) {
             <button type="button" onClick={onSignOut} disabled={signingOut}>Sign out</button>
           </p>
         )}
-        {sharedGroups?.error && <p role="alert">Could not refresh shared group events. {sharedGroups.error}</p>}
         {accountError && <p role="alert">{accountError}</p>}
         <nav className="app-navigation" aria-label="Main navigation">
           {Object.entries(PAGES).map(([href, title]) => (
@@ -936,12 +943,36 @@ function App({ account, onSignOut, signingOut, accountError } = {}) {
           ))}
         </nav>
       </header>
-      {page === '#group-scheduling'
-        ? <GroupScheduler key={account?.id} {...groupSchedule} onViewEvent={(event) => {
-            setCalendarDate(event.start);
-            window.location.hash = 'calendar';
-          }} />
-        : <CalendarPage calendarDate={calendarDate} sharedGroups={sharedGroups} groupSchedule={groupSchedule} showStudySchedule={page === '#study-schedule'} />}
+      {page === '#group-scheduling' ? (
+        organizerId ? (
+          <SharedGroupEditor key={JSON.stringify([account?.id, organizerId, groupEventId])}
+            accountId={account?.id} organizerId={organizerId} eventId={groupEventId} onClose={viewCalendar} />
+        ) : groupEventId && groupSchedule.data && !groupEvent ? (
+          <section className="group-scheduler" aria-labelledby="group-heading">
+            <h2 id="group-heading">Group scheduling</h2>
+            <p role="alert">This event is no longer on your group schedule.</p>
+            <a href="#group-scheduling">Create a group event</a>
+          </section>
+        ) : (
+          <>
+            <GroupScheduler
+              key={JSON.stringify([account?.id, groupEvent?.id, groupEvent ? groupSchedule.data.revision : null])}
+              {...groupSchedule} event={groupEvent} accountId={account?.id}
+              onViewEvent={viewCalendar} onClose={(saved) => viewCalendar(saved ?? groupEvent)} />
+            {hiddenEvents.length > 0 && (
+              <details className="group-scheduler">
+                <summary>Manage events you organized without attending</summary>
+                <ul>
+                  {hiddenEvents.map((event) => <li key={event.id}><a href={groupEventLink(event.id)}>{event.title}</a></li>)}
+                </ul>
+              </details>
+            )}
+          </>
+        )
+      ) : (
+        <CalendarPage accountId={account?.id} calendarDate={calendarDate} groupSchedule={groupSchedule}
+          showStudySchedule={page === '#study-schedule'} onEditGroupEvent={editGroupEvent} />
+      )}
     </main>
   );
 }

@@ -102,7 +102,7 @@ beforeEach(() => {
   vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
-it('imports a browser group schedule and shows it on the calendar', async () => {
+it('imports a browser group schedule and keeps unlinked events off the personal calendar', async () => {
   const schedule = {
     participants: [{ id: 'alex', name: 'Alex' }, { id: 'sam', name: 'Sam' }],
     events: [{ id: 'local-1', title: 'Group review', start: '2026-10-21T10:00:00Z',
@@ -115,21 +115,32 @@ it('imports a browser group schedule and shows it on the calendar', async () => 
     if (options.method === 'GET') return jsonResponse({ revision: 0, participants: [], events: [] });
     return jsonResponse({ ...schedule, revision: 1 });
   });
-  render(<App account={{ id: 'owner', name: 'Alex' }} />);
-  expect(await screen.findByRole('button', { name: 'Group: Group review' })).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledWith('/api/group-schedule', expect.objectContaining({
-    method: 'PUT', body: JSON.stringify({ ...schedule, revision: 0, importLegacy: true }),
-  }));
+  const originalUrl = window.location.href;
+  try {
+    render(<App account={{ id: 'owner', name: 'Alex' }} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/group-schedule', expect.objectContaining({
+      method: 'PUT', body: JSON.stringify({ ...schedule, revision: 0, importLegacy: true }),
+    })));
+    expect(screen.queryByRole('button', { name: 'Group: Group review' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Group scheduling' }));
+    fireEvent.click(await screen.findByText('Manage events you organized without attending'));
+    expect(screen.getByRole('link', { name: 'Group review' })).toHaveAttribute('href', '#group-scheduling?event=local-1');
+  } finally {
+    window.history.replaceState(null, '', originalUrl);
+  }
 });
 
-it('creates, edits, and deletes a self-only event from the scheduling and calendar views', async () => {
+it('creates a group schedule event and opens its editor on Group scheduling from the calendar', async () => {
   const originalUrl = window.location.href;
   window.history.replaceState(null, '', '#group-scheduling');
   const owner = { id: 'owner', name: 'Alex' };
   let schedule = { revision: 0, participants: [{ ...owner, accountId: owner.id }], events: [] };
   fetch.mockImplementation(async (url, options) => {
     if (url === '/api/group-schedule/shared') return jsonResponse([]);
-    if (url.startsWith('/api/group-schedule/members?')) return jsonResponse([{ id: 'guest', name: 'Sam' }]);
+    if (url.startsWith('/api/group-schedule/members?')) {
+      const username = new URL(url, window.location.origin).searchParams.get('q');
+      return jsonResponse([owner, { id: 'guest', name: 'Sam' }].filter((account) => account.name.startsWith(username)));
+    }
     if (url === '/api/group-schedule') {
       if (options.method === 'PUT') {
         schedule = { ...JSON.parse(options.body), revision: schedule.revision + 1 };
@@ -139,66 +150,136 @@ it('creates, edits, and deletes a self-only event from the scheduling and calend
     return jsonResponse({ events: [] });
   });
   try {
-    render(<App account={owner} />);
+    const view = render(<App account={owner} />);
     await screen.findByLabelText('Event title');
     fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Solo study' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Review chapter 3.' } });
     fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2027-02-15' } });
     fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2027-02-15' } });
     fireEvent.change(screen.getByLabelText('Start minute'), { target: { value: '25' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Alex' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Participants for this event' }), { target: { value: 'Al' } });
+    fireEvent.click(await screen.findByRole('option', { name: 'Alex' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save busy event' }));
     fireEvent.click(await screen.findByRole('button', { name: 'View Solo study on calendar' }));
     const created = await screen.findByRole('button', { name: 'Busy: Solo study' });
     expect(screen.getByLabelText('Calendar')).toHaveAttribute('data-initial-date', schedule.events[0].start);
     fireEvent.click(created);
-    let dialog = screen.getByRole('dialog', { name: 'Edit group schedule event' });
-    expect(within(dialog).getByRole('checkbox', { name: 'Alex' })).toBeChecked();
-    expect(within(dialog).getByLabelText('Start minute')).toHaveValue('25');
+    async function findEditor() {
+      return screen.findByRole('region', { name: 'Edit group schedule event' });
+    }
+    let editor = await findEditor();
+    expect(window.location.hash).toBe(`#group-scheduling?event=${schedule.events[0].id}`);
+    expect(screen.getByRole('link', { name: 'Group scheduling' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    view.unmount();
+    render(<App account={owner} />);
+    editor = await findEditor();
+    expect(within(editor).getByRole('button', { name: 'Remove Alex from event' })).toBeInTheDocument();
+    expect(within(editor).getByLabelText('Start minute')).toHaveValue('25');
+    expect(within(editor).getByLabelText('Description')).toHaveValue('Review chapter 3.');
+
     async function addGuest() {
-      fireEvent.click(within(dialog).getByText('Find and add a participant'));
-      fireEvent.change(within(dialog).getByLabelText('Participant name'), { target: { value: 'Sa' } });
-      fireEvent.click(await within(dialog).findByRole('button', { name: 'Sam' }));
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Add to event' }));
-      expect(within(dialog).getByRole('checkbox', { name: 'Sam' })).toBeChecked();
+      fireEvent.change(within(editor).getByRole('combobox', { name: 'Participants for this event' }), { target: { value: 'Sa' } });
+      fireEvent.click(await within(editor).findByRole('option', { name: 'Sam' }));
+      expect(within(editor).getByRole('button', { name: 'Remove Sam from event' })).toBeInTheDocument();
     }
 
     await addGuest();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
     expect(schedule.participants.map((participant) => participant.id)).toEqual(['owner']);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Busy: Solo study' }));
-    dialog = screen.getByRole('dialog', { name: 'Edit group schedule event' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Busy: Solo study' }));
+    editor = await findEditor();
     await addGuest();
-    fireEvent.change(within(dialog).getByLabelText('Event title'), { target: { value: 'Updated study' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    fireEvent.change(within(editor).getByLabelText('Event title'), { target: { value: 'Updated study' } });
+    fireEvent.change(within(editor).getByLabelText('Description'), { target: { value: 'Review chapters 3 and 4.' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save Changes' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Group: Updated study' }));
-    expect(schedule.events[0].participantIds).toEqual(['owner', 'guest']);
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('checkbox', { name: 'Alex' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save Changes' }));
+    expect(schedule.events[0]).toMatchObject({
+      participantIds: ['owner', 'guest'], description: 'Review chapters 3 and 4.',
+    });
+    editor = await findEditor();
+    fireEvent.click(within(editor).getByRole('button', { name: 'Remove Sam from event' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save Changes' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Busy: Updated study' }));
-    expect(schedule.events[0].participantIds).toEqual(['guest']);
+    expect(schedule.events[0].participantIds).toEqual(['owner']);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Busy: Updated study' })).not.toBeInTheDocument());
+    editor = await findEditor();
+    fireEvent.click(within(editor).getByRole('button', { name: 'Delete' }));
+    await screen.findByLabelText('Calendar');
+    expect(screen.queryByRole('button', { name: 'Busy: Updated study' })).not.toBeInTheDocument();
   } finally {
     window.history.replaceState(null, '', originalUrl);
   }
 });
 
-it('shows events shared with the signed-in account on its calendar', async () => {
-  fetch.mockImplementation(async (url) => {
-    if (url === '/api/group-schedule/shared') return jsonResponse([{
-      id: 'group-1', organizerId: 'organizer', title: 'Shared review', busy: true,
-      start: '2026-10-21T10:00:00Z', end: '2026-10-21T11:00:00Z', participantNames: ['Alex', 'Sam'],
-    }]);
-    if (url === '/api/group-schedule') return jsonResponse({ revision: 0, participants: [], events: [] });
+it('lets a participant delete a shared event after removing its organizer', async () => {
+  const originalUrl = window.location.href;
+  const attendees = [
+    { id: 'local-guest', name: 'Sam', accountId: 'guest' },
+    { id: 'local-alex', name: 'Alex', accountId: 'organizer' },
+  ];
+  let event = {
+    id: 'group-1', title: 'Shared review', description: 'Bring your notes.', busy: true, shared: true,
+    start: '2026-10-21T10:00:00Z', end: '2026-10-21T11:00:00Z', participantIds: ['local-guest', 'local-alex'],
+  };
+  let attended = attendees;
+  const hidden = { ...event, id: 'hidden', title: 'Someone else’s group' };
+  let sent;
+  let revision = 3;
+  fetch.mockImplementation(async (url, options) => {
+    if (url === '/api/group-schedule/shared') {
+      return jsonResponse(attended.some((participant) => participant.accountId === 'guest') ? [{
+        ...event, organizerId: 'organizer', participantNames: attended.map((participant) => participant.name),
+      }] : []);
+    }
+    if (url.startsWith('/api/group-schedule/shared/event?')) {
+      if (options.method === 'PUT') {
+        sent = JSON.parse(options.body);
+        revision += 1;
+        attended = attendees.filter((participant) => sent.accountIds.includes(participant.accountId));
+        event = { ...event, title: sent.title, participantIds: attended.map((participant) => participant.id) };
+        return jsonResponse(null, 204);
+      }
+      if (options.method === 'DELETE') {
+        attended = [];
+        return jsonResponse(null, 204);
+      }
+      return jsonResponse({ revision, event, participants: attended });
+    }
+    if (url === '/api/group-schedule') {
+      return jsonResponse({ revision: 1, participants: [
+        { id: 'local-guest', name: 'Someone', accountId: 'someone' }, attendees[1],
+      ], events: [hidden] });
+    }
     return jsonResponse({ events: [] });
   });
-  render(<App account={{ id: 'guest', name: 'Sam' }} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Group: Shared review' }));
-  const dialog = screen.getByRole('dialog', { name: 'Group: Shared review' });
-  expect(within(dialog).getByText('Participants: Alex, Sam')).toBeInTheDocument();
-  expect(within(dialog).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+  try {
+    render(<App account={{ id: 'guest', name: 'Sam' }} />);
+    const calendarEntry = await screen.findByRole('button', { name: 'Group: Shared review' });
+    expect(screen.queryByRole('button', { name: 'Group: Someone else’s group' })).not.toBeInTheDocument();
+    fireEvent.click(calendarEntry);
+    const editor = await screen.findByRole('region', { name: 'Edit group schedule event' });
+    expect(within(editor).getByLabelText('Description')).toHaveValue('Bring your notes.');
+    fireEvent.change(within(editor).getByLabelText('Event title'), { target: { value: 'Solo review' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Remove Alex from event' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Save Changes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Group: Solo review' }));
+    expect(sent).toMatchObject({ revision: 3, accountIds: ['guest'], title: 'Solo review' });
+    const updatedEditor = await screen.findByRole('region', { name: 'Edit group schedule event' });
+    expect(within(updatedEditor).queryByRole('button', { name: 'Remove Alex from event' })).not.toBeInTheDocument();
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(within(updatedEditor).getByRole('button', { name: 'Delete' }));
+    await screen.findByLabelText('Calendar');
+    expect(confirm).toHaveBeenCalledWith('Delete "Solo review" for everyone?');
+    expect(fetch).toHaveBeenCalledWith('/api/group-schedule/shared/event?organizerId=organizer&eventId=group-1&revision=4',
+      expect.objectContaining({ method: 'DELETE' }));
+    expect(screen.queryByRole('button', { name: 'Group: Solo review' })).not.toBeInTheDocument();
+  } finally {
+    window.history.replaceState(null, '', originalUrl);
+  }
 });
 
 it('saves completion and updates the study timeline', async () => {

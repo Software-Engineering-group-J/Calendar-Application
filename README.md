@@ -120,12 +120,15 @@ Group scheduling saves each account's participants and events in SQLite. The
 first time a signed-in account loads its schedule, the app imports that
 account's browser schedule if it has no database schedule yet.
 
-Under **Group scheduling**, search for a verified StudySync username, choose
-a suggestion, and select **Add participant**. Busy and free entries for one
+Under **Group scheduling**, search for a verified StudySync username and
+select a suggestion to add that account. Select **×** beside a name to remove
+it from the event. Busy and free entries for one
 participant stay in the organizer's planning schedule. A saved group event
-appears on the organizer's and selected participants' calendars. Organizer
-edits and deletions appear on those calendars when they refresh. To edit or
-delete an event, select it on the calendar.
+appears on the selected participants' calendars. Any participant can edit or
+delete the shared event. Deleting it removes it for everyone. If the
+organizer isn't a participant, they can manage the event
+from **Manage events you organized without attending** in Group scheduling.
+Changes appear on participants' calendars when they refresh.
 
 Existing unlinked participants and events stay in the owner's schedule.
 Selecting a matching account links that participant. Save the group event
