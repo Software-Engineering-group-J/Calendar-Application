@@ -7,14 +7,18 @@ from backend.group_schedule import (
     save_schedule, search_members, update_shared_event,
 )
 from backend.models.account import Account
+from backend.models.group_schedule import GroupScheduleRecord
 from test.backend_tests.database_case import DatabaseTestCase
 
 
 class GroupScheduleTests(DatabaseTestCase):
     def test_persistence_account_isolation_and_stale_write(self):
+        self.session.add(Account(id="owner", name="Alex", email="alex@example.test",
+                                 password_hash="", email_verified=True))
+        self.session.commit()
         data = ScheduleUpdate.model_validate({
-            "revision": 0, "importLegacy": True,
-            "participants": [{"id": "alex", "name": "Alex"}],
+            "revision": 0,
+            "participants": [{"id": "alex", "name": "Alex", "accountId": "owner"}],
             "events": [{
                 "id": "study", "title": "Study session", "participantIds": ["alex"],
                 "start": "2026-12-09T15:00:00Z", "end": "2026-12-09T16:00:00Z",
@@ -38,6 +42,23 @@ class GroupScheduleTests(DatabaseTestCase):
                 save_schedule(ScheduleUpdate.model_validate(saved.model_dump()), owner)
             self.assertEqual(conflict.exception.status_code, 409)
             self.assertEqual(read_schedule(owner).events, [])
+
+    def test_keeps_unlinked_participants_already_saved_in_sqlite(self):
+        self.session.add(Account(id="owner", name="Owner", email="owner@example.test",
+                                 password_hash="", email_verified=True))
+        self.session.commit()
+        schedule = {"participants": [{"id": "legacy", "name": "Legacy participant"}], "events": []}
+        self.session.info["account_id"] = "owner"
+        with self.assertRaises(HTTPException) as rejected:
+            save_schedule(ScheduleUpdate(revision=0, **schedule), self.session)
+        self.assertEqual(rejected.exception.status_code, 422)
+
+        self.session.add(GroupScheduleRecord(account_id="owner", revision=1, schedule=schedule))
+        self.session.commit()
+        saved = read_schedule(self.session)
+        self.assertEqual(saved.participants[0].name, "Legacy participant")
+        self.assertIsNone(saved.participants[0].accountId)
+        self.assertEqual(save_schedule(ScheduleUpdate.model_validate(saved.model_dump()), self.session).revision, 2)
 
     def test_search_and_shared_event_lifecycle(self):
         self.session.add_all([

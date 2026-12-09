@@ -265,9 +265,11 @@ function CalendarPage({ accountId, showStudySchedule, groupSchedule, calendarDat
   //Try to pull events from the specified Canvas key.
   async function canvasPulled(event) {
     event.preventDefault();
+    if (canvasImporting) return;
     const form = event.currentTarget;
     const apiKey = new FormData(form).get('key');
     form.reset();
+    setError('');
     setCanvasImporting(true);
     try {
       await pullCanvas(apiKey);
@@ -279,21 +281,6 @@ function CalendarPage({ accountId, showStudySchedule, groupSchedule, calendarDat
       setCanvasImporting(false);
     }
   }
-
-  //Main widget for Canvas API key
-  function CanvasKeyPopup() {
-    return (
-    <div>
-    <form onSubmit={canvasPulled} >
-    <h2 htmlFor="keybar">API Key</h2>
-    <input id="keybar" name="key" type="password" autoComplete="off" required />
-
-    <button type="submit" disabled={canvasImporting}>Pull</button>
-    <button type = "button" onClick={ ()=>setShowCanvasForm(false) } > Cancel </button>
-
-    </form> </div>);
-  }
-
 
   // Open the Add Event popup.
   function openAddForm(date = new Date(), category = 'other') {
@@ -538,7 +525,7 @@ function CalendarPage({ accountId, showStudySchedule, groupSchedule, calendarDat
     <div>
       {/* HEADER */}
       <header style={styles.header}>
-        <button type = "button" style = {styles.button} onClick={ ()=> setShowCanvasForm(true) } >Import Canvas</button>
+        <button type="button" style={styles.button} disabled={canvasImporting} onClick={() => setShowCanvasForm(true)}>Import Canvas</button>
 
         <button
           type="button"
@@ -549,8 +536,17 @@ function CalendarPage({ accountId, showStudySchedule, groupSchedule, calendarDat
         </button>
       </header>
 
-      {/* Canvas form entry*/}
-      {showCanvasForm && CanvasKeyPopup()}
+      {showCanvasForm && (
+        <form onSubmit={canvasPulled}>
+          <label htmlFor="keybar">Canvas API key</label>
+          <input id="keybar" name="key" type="password" autoComplete="off" required disabled={canvasImporting} />
+          <button type="submit" disabled={canvasImporting}>{canvasImporting ? 'Importing…' : 'Pull'}</button>
+          <button type="button" disabled={canvasImporting} onClick={() => setShowCanvasForm(false)}>Cancel</button>
+          <div role="status">
+            {canvasImporting && 'Importing from Canvas. This may take a few moments.'}
+          </div>
+        </form>
+      )}
 
       {/* CALENDAR */}
       <section style={styles.calendarCard}>

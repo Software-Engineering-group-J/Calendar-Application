@@ -67,7 +67,6 @@ class VersionedSchedule(Schedule):
 
 
 class ScheduleUpdate(VersionedSchedule):
-    importLegacy: bool = False
     saveEventId: str | None = None
 
 
@@ -244,19 +243,16 @@ def _save_schedule(data: ScheduleUpdate, account_id: str, session: Session) -> V
     previous = _read_schedule(account_id, session)
     if previous.revision != data.revision:
         raise HTTPException(409, "The schedule changed in another session. Review the latest schedule and try again.")
-    legacy_import = data.importLegacy and data.revision == 0 and previous.revision == 0
     previous_participants = {participant.id: participant for participant in previous.participants}
     previous_events = {event.id: event for event in previous.events}
     linked_ids = {participant.accountId for participant in data.participants if participant.accountId}
-    if legacy_import and linked_ids:
-        raise HTTPException(422, "Link imported participants after importing the schedule.")
     accounts = _verified_accounts(linked_ids, session)
     participant_accounts = {}
     for participant in data.participants:
         if participant.accountId in accounts:
             participant.name = accounts[participant.accountId]
             participant_accounts[participant.id] = participant.accountId
-        elif participant != previous_participants.get(participant.id) and not (legacy_import and participant.accountId is None):
+        elif participant != previous_participants.get(participant.id):
             raise HTTPException(422, "Choose participants from verified StudySync accounts.")
     if len(set(participant_accounts.values())) != len(participant_accounts):
         raise HTTPException(422, "Add each StudySync account only once.")
@@ -271,14 +267,14 @@ def _save_schedule(data: ScheduleUpdate, account_id: str, session: Session) -> V
         saving_event = event.id == data.saveEventId or event != old_event
         members = {participant_accounts.get(participant_id) for participant_id in event.participantIds}
         if None in members:
-            if saving_event and not legacy_import:
+            if saving_event:
                 raise HTTPException(422, "Choose verified StudySync accounts for everyone in the event.")
             continue
         event.shared = event.shared or (len(event.participantIds) >= 2 and saving_event)
         if event.shared:
             memberships.update((event.id, member_id) for member_id in members if member_id != account_id)
 
-    schedule = data.model_dump(mode="json", exclude={"revision", "importLegacy", "saveEventId"})
+    schedule = data.model_dump(mode="json", exclude={"revision", "saveEventId"})
     revision = data.revision + 1
 
     if data.revision == 0:

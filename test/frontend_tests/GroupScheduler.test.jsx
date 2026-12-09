@@ -12,7 +12,6 @@ function Scheduler() {
 }
 
 beforeEach(() => {
-  localStorage.clear();
   schedule = { participants: [], events: [], revision: 0 };
   failSave = false;
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {

@@ -96,35 +96,58 @@ function fillEventForm({ title, description = '', start, end }) {
 }
 
 beforeEach(() => {
-  localStorage.clear();
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ events: [] })));
   vi.spyOn(window, 'alert').mockImplementation(() => {});
   vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
-it('imports a browser group schedule and keeps unlinked events off the personal calendar', async () => {
+it.each([true, false])('shows Canvas import progress until the request finishes (success: %s)', async (success) => {
+  let finishImport;
+  const pending = new Promise((resolve) => { finishImport = resolve; });
+  fetch.mockImplementation(async (url) => (
+    url === '/api/events/pullFromCanvas' ? pending : jsonResponse({ events: [] })
+  ));
+  render(<App />);
+  await waitForInitialLoad();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Import Canvas' }));
+  fireEvent.change(screen.getByLabelText('Canvas API key'), { target: { value: 'test-key' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Pull' }));
+  const message = 'Importing from Canvas. This may take a few moments.';
+  expect(screen.getByRole('status')).toHaveTextContent(message);
+  expect(screen.getByRole('button', { name: 'Importing…' })).toBeDisabled();
+
+  finishImport(success ? jsonResponse({}) : jsonResponse({ detail: 'Canvas unavailable' }, 502));
+  await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+  if (success) {
+    expect(screen.queryByLabelText('Canvas API key')).not.toBeInTheDocument();
+  } else {
+    expect(await screen.findByRole('alert')).toHaveTextContent('Canvas unavailable');
+    expect(screen.getByRole('button', { name: 'Pull' })).toBeEnabled();
+  }
+});
+
+it('keeps unlinked events from the database off the personal calendar', async () => {
   const schedule = {
+    revision: 1,
     participants: [{ id: 'alex', name: 'Alex' }, { id: 'sam', name: 'Sam' }],
-    events: [{ id: 'local-1', title: 'Group review', start: '2026-10-21T10:00:00Z',
+    events: [{ id: 'saved-1', title: 'Group review', start: '2026-10-21T10:00:00Z',
       end: '2026-10-21T11:00:00Z', participantIds: ['alex', 'sam'] }],
   };
-  localStorage.setItem('studysync-group-scheduling-v1:owner', JSON.stringify(schedule));
-  fetch.mockImplementation(async (url, options) => {
-    if (url === '/api/events') return jsonResponse({ events: [] });
+  fetch.mockImplementation(async (url) => {
     if (url === '/api/group-schedule/shared') return jsonResponse([]);
-    if (options.method === 'GET') return jsonResponse({ revision: 0, participants: [], events: [] });
-    return jsonResponse({ ...schedule, revision: 1 });
+    if (url === '/api/group-schedule') return jsonResponse(schedule);
+    return jsonResponse({ events: [] });
   });
   const originalUrl = window.location.href;
   try {
     render(<App account={{ id: 'owner', name: 'Alex' }} />);
-    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/group-schedule', expect.objectContaining({
-      method: 'PUT', body: JSON.stringify({ ...schedule, revision: 0, importLegacy: true }),
-    })));
+    await waitForInitialLoad();
     expect(screen.queryByRole('button', { name: 'Group: Group review' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: 'Group scheduling' }));
     fireEvent.click(await screen.findByText('Manage events you organized without attending'));
-    expect(screen.getByRole('link', { name: 'Group review' })).toHaveAttribute('href', '#group-scheduling?event=local-1');
+    expect(screen.getByRole('link', { name: 'Group review' })).toHaveAttribute('href', '#group-scheduling?event=saved-1');
+    expect(fetch).toHaveBeenCalledWith('/api/group-schedule', expect.objectContaining({ method: 'GET' }));
   } finally {
     window.history.replaceState(null, '', originalUrl);
   }
