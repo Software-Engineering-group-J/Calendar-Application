@@ -386,6 +386,44 @@ describe('StudySync calendar', () => {
     });
   });
 
+  it.each([
+    [200, 'Study reminder preview'],
+    [404, 'Event saved. The notification service is unavailable.'],
+    [429, 'Event saved. The notification rate limit was reached.'],
+  ])('reports the notification API result after creation (HTTP %s)', async (status, message) => {
+    let finishNotification;
+    const pending = new Promise((resolve) => { finishNotification = resolve; });
+    fetch.mockImplementation(async (url, options) => {
+      if (url === '/api/events' && options.method === 'POST') {
+        return jsonResponse(serverEvent(JSON.parse(options.body)), 201);
+      }
+      if (url === '/api/notifications/generate') return pending;
+      return jsonResponse({ events: [] });
+    });
+
+    render(<App />);
+    await waitForInitialLoad();
+    fireEvent.click(screen.getByRole('button', { name: /add event/i }));
+    fillEventForm({
+      title: 'Study reminder',
+      start: '2026-04-15T10:00',
+      end: '2026-04-15T11:00',
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Event' }));
+
+    const savedEvent = await screen.findByRole('button', { name: 'Study reminder' });
+    expect(screen.queryByRole('button', { name: 'Dismiss notification' })).not.toBeInTheDocument();
+
+    finishNotification(jsonResponse(status === 200 ? { preview: message } : { detail: 'Notification request failed' }, status));
+    if (status === 200) {
+      expect(await screen.findByRole('status')).toHaveTextContent(message);
+    } else {
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(screen.queryByRole('button', { name: 'Dismiss notification' })).not.toBeInTheDocument();
+    }
+    expect(savedEvent).toBeInTheDocument();
+  });
+
   it('prefills a new event with the date selected on the calendar', async () => {
     render(<App />);
     await waitForInitialLoad();

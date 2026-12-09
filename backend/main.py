@@ -11,6 +11,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from backend.auth import get_event_session, router as auth_router
+from backend.cwe770_notification_rate_limit import router as notification_router
 from backend.group_schedule import router as group_schedule_router
 from pydantic import BaseModel, Field, ValidationError
 from contextlib import asynccontextmanager
@@ -52,6 +53,7 @@ app = FastAPI(
 
 app.include_router(auth_router)
 app.include_router(group_schedule_router)
+app.include_router(notification_router)
 
 
 @app.exception_handler(RequestValidationError)
