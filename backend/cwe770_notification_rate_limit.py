@@ -3,8 +3,10 @@ from threading import Lock
 import time
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
+
+from backend.auth import get_event_session
 
 router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
 
@@ -56,7 +58,11 @@ def evaluate_rate_limit(key: str, now: Optional[float] = None) -> tuple[bool, in
         return True, 0
 
 
-@router.post("/generate", status_code=status.HTTP_200_OK)
+@router.post(
+    "/generate",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(get_event_session)],
+)
 def generate_notification(payload: NotificationPayload, request: Request):
     """
     Generates a notification preview for a newly created StudySync event

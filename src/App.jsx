@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import GroupScheduler from './GroupScheduler.jsx';
 import StudySchedule from './StudySchedule.jsx';
 import {
@@ -217,6 +217,8 @@ function CalendarPage({ accountId, accountEmail, showStudySchedule, groupSchedul
 
   // State for the pop-up notification toast when an event is created
   const [notification, setNotification] = useState(null);
+  const [notificationError, setNotificationError] = useState('');
+  const notificationRequest = useRef(0);
 
   // Automatically dismiss the pop-up notification after 4 seconds
   useEffect(() => {
@@ -302,6 +304,8 @@ function CalendarPage({ accountId, accountEmail, showStudySchedule, groupSchedul
       await pullCanvas(apiKey);
       setShowCanvasForm(false);
       setCalendarVersion((version) => version + 1);
+      notificationRequest.current += 1;
+      setNotificationError('');
       setNotification('Canvas events imported into StudySync.');
     } catch (err) {
       setError(err.message);
@@ -488,24 +492,28 @@ function CalendarPage({ accountId, accountEmail, showStudySchedule, groupSchedul
                 ? 'Exam'
                 : 'Event';
 
-        const defaultNotice = `${kindLabel} created: "${saved.title}"`;
-        setNotification(defaultNotice);
+        const requestId = ++notificationRequest.current;
+        setNotification(null);
+        setNotificationError('');
 
-        // Also call the CWE-770 rate-limited backend notification generator
-        // Best-effort so UI creation never fails if rate-limited or offline in unit tests
         requestNotification({
           event_title: saved.title,
           message: `Scheduled ${kindLabel.toLowerCase()} starting ${new Date(saved.start).toLocaleString()}`,
           recipient_email: accountEmail || null,
         })
-          .then((res) => {
-            if (res?.preview) setNotification(res.preview);
-          })
-          .catch((err) => {
-            // Surface CWE-770 rate-limit feedback if the user creates events too rapidly
-            if (err?.status === 429) {
-              setNotification(`Rate limit reached: ${err.message}`);
+          .then((result) => {
+            if (requestId !== notificationRequest.current) return;
+            if (typeof result?.preview !== 'string' || !result.preview.trim()) {
+              setNotificationError(`${kindLabel} saved. The notification service returned no preview.`);
+              return;
             }
+            setNotification(result.preview);
+          })
+          .catch((error) => {
+            if (requestId !== notificationRequest.current) return;
+            setNotificationError(error.status === 429
+              ? `${kindLabel} saved. The notification rate limit was reached.`
+              : `${kindLabel} saved. The notification service is unavailable.`);
           });
       }
 
@@ -630,6 +638,8 @@ function CalendarPage({ accountId, accountEmail, showStudySchedule, groupSchedul
           </div>
         </form>
       )}
+
+      {notificationError && <p role="alert" style={{ color: '#dc2626' }}>{notificationError}</p>}
 
       {/* CALENDAR */}
       <section style={styles.calendarCard}>
