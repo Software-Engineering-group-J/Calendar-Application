@@ -118,9 +118,18 @@ can back it up and assign verified legacy rows to that account using the
 
 Group scheduling saves each account's participants and events in SQLite. The
 first time a signed-in account loads its schedule, the app imports that
-account's browser schedule if it has no database schedule yet. Participant
-names are entries in the account's schedule, so adding a name does not share
-the schedule with another account.
+account's browser schedule if it has no database schedule yet.
+
+Under **Group scheduling**, search for a verified StudySync username, choose
+a suggestion, and select **Add participant**. Busy and free entries for one
+participant stay in the organizer's planning schedule. A saved group event
+appears on the organizer's and selected participants' calendars. Organizer
+edits and deletions appear on those calendars when they refresh. To edit or
+delete an event, select it on the calendar.
+
+Existing unlinked participants and events stay in the owner's schedule.
+Selecting a matching account links that participant. Save the group event
+again after linking its participants to share it.
 
 ### 1. Start the backend (Terminal 1)
 

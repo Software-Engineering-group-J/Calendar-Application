@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App.jsx';
 import AccountGate from '../../src/context/AuthContext.jsx';
 
 vi.mock('@fullcalendar/react', () => ({
-  default: ({ events = [], dateClick, eventClick }) => (
-    <div aria-label="Calendar">
+  default: ({ events = [], dateClick, eventClick, initialDate }) => (
+    <div aria-label="Calendar" data-initial-date={initialDate}>
       <button
         type="button"
         onClick={() => dateClick({ date: new Date('2026-04-15T10:00:00') })}
@@ -111,14 +111,94 @@ it('imports a browser group schedule and shows it on the calendar', async () => 
   localStorage.setItem('studysync-group-scheduling-v1:owner', JSON.stringify(schedule));
   fetch.mockImplementation(async (url, options) => {
     if (url === '/api/events') return jsonResponse({ events: [] });
+    if (url === '/api/group-schedule/shared') return jsonResponse([]);
     if (options.method === 'GET') return jsonResponse({ revision: 0, participants: [], events: [] });
     return jsonResponse({ ...schedule, revision: 1 });
   });
   render(<App account={{ id: 'owner', name: 'Alex' }} />);
   expect(await screen.findByRole('button', { name: 'Group: Group review' })).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith('/api/group-schedule', expect.objectContaining({
-    method: 'PUT', body: JSON.stringify({ ...schedule, revision: 0 }),
+    method: 'PUT', body: JSON.stringify({ ...schedule, revision: 0, importLegacy: true }),
   }));
+});
+
+it('creates, edits, and deletes a self-only event from the scheduling and calendar views', async () => {
+  const originalUrl = window.location.href;
+  window.history.replaceState(null, '', '#group-scheduling');
+  const owner = { id: 'owner', name: 'Alex' };
+  let schedule = { revision: 0, participants: [{ ...owner, accountId: owner.id }], events: [] };
+  fetch.mockImplementation(async (url, options) => {
+    if (url === '/api/group-schedule/shared') return jsonResponse([]);
+    if (url.startsWith('/api/group-schedule/members?')) return jsonResponse([{ id: 'guest', name: 'Sam' }]);
+    if (url === '/api/group-schedule') {
+      if (options.method === 'PUT') {
+        schedule = { ...JSON.parse(options.body), revision: schedule.revision + 1 };
+      }
+      return jsonResponse(schedule);
+    }
+    return jsonResponse({ events: [] });
+  });
+  try {
+    render(<App account={owner} />);
+    await screen.findByLabelText('Event title');
+    fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Solo study' } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2027-02-15' } });
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2027-02-15' } });
+    fireEvent.change(screen.getByLabelText('Start minute'), { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Alex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save busy event' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View Solo study on calendar' }));
+    const created = await screen.findByRole('button', { name: 'Busy: Solo study' });
+    expect(screen.getByLabelText('Calendar')).toHaveAttribute('data-initial-date', schedule.events[0].start);
+    fireEvent.click(created);
+    let dialog = screen.getByRole('dialog', { name: 'Edit group schedule event' });
+    expect(within(dialog).getByRole('checkbox', { name: 'Alex' })).toBeChecked();
+    expect(within(dialog).getByLabelText('Start minute')).toHaveValue('25');
+    async function addGuest() {
+      fireEvent.click(within(dialog).getByText('Find and add a participant'));
+      fireEvent.change(within(dialog).getByLabelText('Participant name'), { target: { value: 'Sa' } });
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Sam' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Add to event' }));
+      expect(within(dialog).getByRole('checkbox', { name: 'Sam' })).toBeChecked();
+    }
+
+    await addGuest();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(schedule.participants.map((participant) => participant.id)).toEqual(['owner']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Busy: Solo study' }));
+    dialog = screen.getByRole('dialog', { name: 'Edit group schedule event' });
+    await addGuest();
+    fireEvent.change(within(dialog).getByLabelText('Event title'), { target: { value: 'Updated study' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Group: Updated study' }));
+    expect(schedule.events[0].participantIds).toEqual(['owner', 'guest']);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('checkbox', { name: 'Alex' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save Changes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Busy: Updated study' }));
+    expect(schedule.events[0].participantIds).toEqual(['guest']);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Busy: Updated study' })).not.toBeInTheDocument());
+  } finally {
+    window.history.replaceState(null, '', originalUrl);
+  }
+});
+
+it('shows events shared with the signed-in account on its calendar', async () => {
+  fetch.mockImplementation(async (url) => {
+    if (url === '/api/group-schedule/shared') return jsonResponse([{
+      id: 'group-1', organizerId: 'organizer', title: 'Shared review', busy: true,
+      start: '2026-10-21T10:00:00Z', end: '2026-10-21T11:00:00Z', participantNames: ['Alex', 'Sam'],
+    }]);
+    if (url === '/api/group-schedule') return jsonResponse({ revision: 0, participants: [], events: [] });
+    return jsonResponse({ events: [] });
+  });
+  render(<App account={{ id: 'guest', name: 'Sam' }} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Group: Shared review' }));
+  const dialog = screen.getByRole('dialog', { name: 'Group: Shared review' });
+  expect(within(dialog).getByText('Participants: Alex, Sam')).toBeInTheDocument();
+  expect(within(dialog).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
 });
 
 it('saves completion and updates the study timeline', async () => {
@@ -269,11 +349,14 @@ describe('StudySync calendar', () => {
 });
 
 it('opens the calendar only after signing in, then returns to sign-in on logout', async () => {
-  fetch
-    .mockResolvedValueOnce(jsonResponse({ detail: 'Sign in to continue.' }, 401))
-    .mockResolvedValueOnce(jsonResponse({ id: 'account-1', name: 'Alex', email: 'alex@example.com' }))
-    .mockResolvedValueOnce(jsonResponse({ events: [] }))
-    .mockResolvedValueOnce(jsonResponse(null, 204));
+  fetch.mockImplementation(async (url) => {
+    if (url === '/api/auth/me') return jsonResponse({ detail: 'Sign in to continue.' }, 401);
+    if (url === '/api/auth/login') return jsonResponse({ id: 'account-1', name: 'Alex', email: 'alex@example.com' });
+    if (url === '/api/auth/logout') return jsonResponse(null, 204);
+    if (url === '/api/group-schedule/shared') return jsonResponse([]);
+    if (url === '/api/group-schedule') return jsonResponse({ revision: 0, events: [], participants: [] });
+    return jsonResponse({ events: [] });
+  });
   render(<AccountGate />);
 
   const signIn = await screen.findByRole('button', { name: 'Sign in' });

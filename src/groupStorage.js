@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getGroupSchedule, saveGroupSchedule } from './api.js';
+import { getGroupSchedule, getSharedGroupEvents, saveGroupSchedule } from './api.js';
 
 export const GROUP_STORAGE_KEY = 'studysync-group-scheduling-v1';
 
@@ -30,6 +30,7 @@ export function groupCalendarEvents(data) {
     borderColor: '#7c3aed',
     extendedProps: {
       groupSchedule: true,
+      groupEventId: event.id,
       busy: event.busy !== false,
       participants: event.participantIds.map((id) => data.participants.find((p) => p.id === id)?.name || 'Unknown'),
     },
@@ -44,7 +45,7 @@ async function loadSavedSchedule(accountId) {
   if (!previous.participants.length && !previous.events.length) return saved;
 
   try {
-    return await saveGroupSchedule({ ...previous, revision: 0 });
+    return await saveGroupSchedule({ ...previous, revision: 0, importLegacy: true });
   } catch (error) {
     if (error.status === 409) return getGroupSchedule();
     throw error;
@@ -66,9 +67,9 @@ export function useGroupSchedule(accountId) {
 
   const current = result?.accountId === accountId ? result : null;
 
-  async function save(updated) {
+  async function save(updated, saveEventId) {
     try {
-      const data = await saveGroupSchedule(updated);
+      const data = await saveGroupSchedule({ ...updated, saveEventId });
       setResult((latest) => latest?.accountId === accountId ? { accountId, data } : latest);
     } catch (error) {
       if (error.status === 409) {
@@ -80,4 +81,49 @@ export function useGroupSchedule(accountId) {
   }
 
   return { data: current?.data, error: current?.error, save };
+}
+
+export function useSharedGroupEvents(accountId, page) {
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    let loading = false;
+    async function refresh() {
+      if (loading) return;
+      loading = true;
+      try {
+        const events = await getSharedGroupEvents();
+        if (active) setResult({ accountId, events });
+      } catch (error) {
+        if (active) setResult((previous) => ({
+          accountId, error: error.message, events: previous?.accountId === accountId ? previous.events : [],
+        }));
+      } finally {
+        loading = false;
+      }
+    }
+
+    refresh();
+    window.addEventListener('focus', refresh);
+    const timer = window.setInterval(refresh, 15000);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(timer);
+    };
+  }, [accountId, page]);
+  return result?.accountId === accountId ? result : null;
+}
+
+export function sharedGroupCalendarEvents(events = []) {
+  return events.map((event) => ({
+    id: `shared-group:${event.organizerId}:${event.id}`,
+    title: `Group: ${event.title}`,
+    start: event.start,
+    end: event.end,
+    backgroundColor: '#7c3aed',
+    borderColor: '#7c3aed',
+    extendedProps: { groupSchedule: true, busy: event.busy, participants: event.participantNames },
+  }));
 }

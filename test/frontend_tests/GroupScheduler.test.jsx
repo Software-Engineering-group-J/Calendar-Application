@@ -15,7 +15,12 @@ beforeEach(() => {
   localStorage.clear();
   schedule = { participants: [], events: [], revision: 0 };
   failSave = false;
-  vi.stubGlobal('fetch', vi.fn(async (_url, options) => {
+  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    if (url.startsWith('/api/group-schedule/members?')) {
+      const query = new URL(url, window.location.origin).searchParams.get('q').toLowerCase();
+      const matches = ['Alex', 'Sam', 'Jordan'].filter((name) => name.toLowerCase().startsWith(query));
+      return { ok: true, status: 200, json: async () => matches.map((name) => ({ id: name.toLowerCase(), name })) };
+    }
     if (options.method === 'PUT') {
       if (failSave) throw new Error('Could not save');
       schedule = JSON.parse(options.body);
@@ -29,44 +34,47 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function add(name) {
   await screen.findByLabelText('Participant name');
   fireEvent.change(screen.getByLabelText('Participant name'), { target: { value: name } });
+  expect(screen.getByRole('button', { name: 'Add participant' })).toBeDisabled();
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name}$`, 'i') }));
   fireEvent.click(screen.getByRole('button', { name: 'Add participant' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Add participant' })).toBeEnabled());
+  await waitFor(() => expect(
+    screen.queryByRole('alert') || screen.getByRole('button', { name: `Remove participant ${name}` }),
+  ).toBeInTheDocument());
+}
+
+function setTime(label, value) {
+  const [date, time] = value.split('T');
+  const [hour, minute] = time.split(':');
+  fireEvent.change(screen.getByLabelText(`${label} date`), { target: { value: date } });
+  fireEvent.change(screen.getByLabelText(`${label} hour`), { target: { value: String(Number(hour) % 12 || 12) } });
+  fireEvent.change(screen.getByLabelText(`${label} minute`), { target: { value: minute } });
+  fireEvent.change(screen.getByLabelText(`${label} AM or PM`), { target: { value: Number(hour) < 12 ? 'AM' : 'PM' } });
 }
 
 function fill(title, start, end, names) {
   fireEvent.change(screen.getByLabelText('Event title'), { target: { value: title } });
-  fireEvent.change(screen.getByLabelText('Start time'), { target: { value: start } });
-  fireEvent.change(screen.getByLabelText('End time'), { target: { value: end } });
+  setTime('Start', start);
+  setTime('End', end);
   const participants = screen.getByRole('group', { name: 'Participants for this event' });
-  for (const name of names) fireEvent.click(within(participants).getByLabelText(name));
+  for (const name of names) fireEvent.click(within(participants).getByRole("checkbox", { name }));
 }
 
-test('blocks a conflict in the third calendar, saves a compatible group, and restores it on reload', async () => {
-  const view = render(<Scheduler />);
+test('blocks a conflict in the third calendar and saves a compatible group', async () => {
+  render(<Scheduler />);
   for (const name of ['Alex', 'Sam', 'Jordan']) await add(name);
   fill('Jordan class', '2026-10-21T10:00', '2026-10-21T11:00', ['Jordan']);
   fireEvent.click(screen.getByRole('button', { name: 'Save busy event' }));
-  await screen.findByRole('button', { name: 'Edit Jordan class' });
+  expect(await screen.findByRole('status')).toHaveTextContent('Busy event saved');
   fill('Group study', '2026-10-21T10:30', '2026-10-21T11:30', ['Alex', 'Sam', 'Jordan']);
   fireEvent.click(screen.getByRole('button', { name: 'Save group event' }));
   expect(screen.getByRole('alert')).toHaveTextContent('Time conflict for: Jordan');
-  expect(screen.queryByRole('button', { name: 'Edit Group study' })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '2026-10-21T11:00' } });
-  fireEvent.change(screen.getByLabelText('End time'), { target: { value: '2026-10-21T12:00' } });
+  expect(schedule.events.map((event) => event.title)).toEqual(['Jordan class']);
+  setTime('Start', '2026-10-21T11:00');
+  setTime('End', '2026-10-21T12:00');
   fireEvent.click(screen.getByRole('button', { name: 'Save group event' }));
   expect(await screen.findByRole('status')).toHaveTextContent('All selected participants are available');
-  expect(screen.getByText('Participants: Alex, Sam, Jordan')).toBeInTheDocument();
-  view.unmount();
-  render(<Scheduler />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit Group study' }));
-  expect(screen.getByLabelText('Alex')).toBeChecked();
-  expect(screen.getByLabelText('Sam')).toBeChecked();
-  expect(screen.getByLabelText('Jordan')).toBeChecked();
-  fireEvent.click(screen.getByRole('button', { name: 'Save group event' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Group study' })).toBeEnabled());
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Delete Group study' }));
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Group study' })).not.toBeInTheDocument());
+  expect(schedule.events[1]).toMatchObject({ title: 'Group study', participantIds: ['alex', 'sam', 'jordan'] });
+  expect(screen.queryByRole('heading', { name: 'Saved schedule' })).not.toBeInTheDocument();
 });
 
 test('rejects duplicate participants and reports a failed API save', async () => {
@@ -85,16 +93,12 @@ test('blocks overlapping personal busy events but allows a free event and preser
   await add('Alex');
   fill('Class', '2026-10-21T10:00', '2026-10-21T11:00', ['Alex']);
   fireEvent.click(screen.getByRole('button', { name: 'Save busy event' }));
-  await screen.findByRole('button', { name: 'Edit Class' });
+  expect(await screen.findByRole('status')).toHaveTextContent('Busy event saved');
   fill('Optional workshop', '2026-10-21T10:30', '2026-10-21T12:00', ['Alex']);
   fireEvent.click(screen.getByRole('button', { name: 'Save busy event' }));
   expect(screen.getByRole('alert')).toHaveTextContent('Time conflict for: Alex');
   fireEvent.change(screen.getByLabelText('Show as'), { target: { value: 'free' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save free event' }));
   expect(await screen.findByRole('status')).toHaveTextContent('Free event saved');
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Optional workshop' }));
-  expect(screen.getByLabelText('Show as')).toHaveValue('free');
-  fireEvent.change(screen.getByLabelText('Show as'), { target: { value: 'busy' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save busy event' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Time conflict for: Alex');
+  expect(schedule.events[1]).toMatchObject({ title: 'Optional workshop', busy: false });
 });

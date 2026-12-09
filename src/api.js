@@ -77,3 +77,13 @@ export function getGroupSchedule() {
 export function saveGroupSchedule(schedule) {
   return request('group-schedule', { method: 'PUT', data: schedule });
 }
+
+export function searchScheduleMembers(query) {
+  return request(`group-schedule/members?q=${encodeURIComponent(query)}`);
+}
+
+export async function getSharedGroupEvents() {
+  const events = await request('group-schedule/shared');
+  if (!Array.isArray(events)) throw new Error('Invalid shared group events response.');
+  return events;
+}
