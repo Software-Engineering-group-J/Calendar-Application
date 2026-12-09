@@ -552,7 +552,6 @@ function CalendarPage({ accountId, showStudySchedule, groupSchedule, calendarDat
       <section style={styles.calendarCard}>
         <h2>Team Schedule</h2>
         {sharedGroupsError && <p role="alert">{sharedGroupsError}</p>}
-        <p>Group scheduling events appear in purple. Select one to edit it in Group scheduling.</p>
 
         <p>
           Click a date to create an event.
@@ -925,7 +924,6 @@ function App({ account, onSignOut, signingOut, accountError } = {}) {
     <main style={styles.page}>
       <header>
         <h1>📅 StudySync</h1>
-        <p>Team Calendar &amp; Event Management</p>
         {account && (
           <p>
             Signed in as {account.name}{' '}
