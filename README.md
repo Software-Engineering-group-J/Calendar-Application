@@ -110,11 +110,26 @@ existing database before upgrading. Stop the backend before making a file copy
 of `backend/studysync.db`. Later schema changes require their own migrations.
 
 Accounts, sessions, and account ownership are added automatically. Existing
-calendar rows and browser group schedules created before accounts stay in
-storage. They are left unassigned so that a new account cannot claim another
-person's data. For a database with one known owner, a database administrator
-can back it up and assign verified legacy rows to that account using the
-`events.account_id` and `accounts.id` columns.
+calendar rows created before accounts are left unassigned. For a database
+with one known owner, a database administrator can back it up and assign
+verified legacy rows using the `events.account_id` and `accounts.id` columns.
+
+Group scheduling saves each account's participants and events in SQLite and
+loads them through the API.
+
+Under **Group scheduling**, search for a verified StudySync username and
+select a suggestion to add that account. Select **×** beside a name to remove
+it from the event. Busy and free entries for one
+participant stay in the organizer's planning schedule. A saved group event
+appears on the selected participants' calendars. Any participant can edit or
+delete the shared event. Deleting it removes it for everyone. If the
+organizer isn't a participant, they can manage the event
+from **Manage events you organized without attending** in Group scheduling.
+Changes appear on participants' calendars when they refresh.
+
+Existing unlinked participants and events stay in the owner's schedule.
+Selecting a matching account links that participant. Save the group event
+again after linking its participants to share it.
 
 ### 1. Start the backend (Terminal 1)
 
@@ -257,7 +272,6 @@ enabled and leave `VITE_API_URL` unset in this same-origin setup.
 ## Current limitations and next steps
 
 - Maintain backups for the hosted SQLite database. Authentication throttling is per backend process.
-- Group schedules are browser-local. Use the same browser profile and site origin to access them.
 - Canvas import uses an OU Canvas access token and adds records when requested. Repeating an import can create duplicates.
 
 ## Development workflow
@@ -288,38 +302,27 @@ Open **Group scheduling** from the main navigation, or go directly to
 Schedule. Browser back/forward works between Calendar, Study schedule, and
 Group scheduling.
 
-The **Group scheduling** page manages browser-local availability independently of the
-API-backed Team Schedule. Participants are manually managed, with unique
-IDs and distinct display names. Schedules are stored per StudySync account
-in the current browser. Using a different browser or origin starts a separate
-schedule. Clearing browser storage removes it.
+The **Group scheduling** page stores participant availability in SQLite.
+Search for verified StudySync usernames when selecting participants. Sign in
+to the same account to load your schedule from another browser.
 
-1. Add Alex, Sam, and Jordan as participants.
-2. Enter a busy event for Jordan, 10–11 AM, selecting only Jordan.
-3. Propose a group event for 10:30–11:30 AM with all three selected. Saving is
-   rejected and Jordan is identified as unavailable.
-4. Change the group event to 11 AM–noon and save. Events touching at their
-   boundaries are compatible.
-5. Refresh the page: the saved events remain. Edit the group event to verify all
-   participants are retained, or delete it to free their time.
+1. Create a busy entry for Jordan from 10–11 AM with Jordan as the only
+   selected participant.
+2. Propose a group event from 10:30–11:30 AM with Alex, Sam, and Jordan
+   selected. The app rejects the overlap and names Jordan.
+3. Move the group event to 11 AM–noon and save it. Back-to-back events can
+   share an end and start time.
+4. Refresh the page. The saved group event appears in purple on the selected
+   participants' calendars. Select it to edit or delete it in Group scheduling.
 
-Return to Calendar to see local group events and busy times in purple alongside
-API events. They can still appear if the backend goes offline during an open session. Navigate to the event's
-date if it is outside the displayed month. Clicking a local event opens Group
-scheduling, where it can be edited or deleted. These local events are not
-uploaded to the API.
+A single-participant planning entry appears on the organizer's calendar if
+the organizer is selected. Shared group events appear on selected
+participants' calendars.
 
-Selecting one participant records a personal event. Selecting two or more creates a
-group event, without a fixed participant limit. Existing group events also block
-their participants' time. Editing excludes the event itself from comparison.
-Remove participants from their events before deleting participant records.
-
-`src/groupEvents.js` exports `compareCalendars(schedule)`, used by the form and
-the automated compatibility tests. Run `npm test` or `npm run test:run` to run
-Vitest, the same runner used by GitHub Actions. Tests cover the original two-user
-case, larger groups, a conflict in the last calendar, boundary times, invalid
-input, and the browser-local UI workflow. API responses are not required by this
-feature. The existing Team Schedule still needs a reachable backend.
+`src/groupEvents.js` exports `compareCalendars(schedule)`, used by the
+scheduling form and compatibility tests. Run `npm test` to check availability
+rules, account search, and the calendar workflow. The application needs a
+reachable backend to load and save schedules.
 
 ## Team
 

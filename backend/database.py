@@ -6,6 +6,7 @@ from sqlmodel import Session, create_engine
 
 from backend.models.account import Account, AccountEmailToken, AccountSession
 from backend.models.event import EventRecord
+from backend.models.group_schedule import GroupEventMember, GroupScheduleRecord
 
 
 database_path = Path(__file__).resolve().parent / "studysync.db"
@@ -46,7 +47,8 @@ def create_tables():
         connection.exec_driver_sql("BEGIN IMMEDIATE")
         EventRecord.metadata.create_all(
             connection, tables=[Account.__table__, AccountSession.__table__,
-                                AccountEmailToken.__table__, EventRecord.__table__]
+                                AccountEmailToken.__table__, EventRecord.__table__, GroupScheduleRecord.__table__,
+                                GroupEventMember.__table__]
         )
         account_columns = {column["name"] for column in inspect(connection).get_columns("accounts")}
         if "email_verified" not in account_columns:
